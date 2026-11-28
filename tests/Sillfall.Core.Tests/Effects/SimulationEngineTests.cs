@@ -183,6 +183,71 @@ public class SimulationEngineTests
         engine.Frame.SpriteCount.Should().BePositive();
     }
 
+    [Fact]
+    public void SetCursor_Stationary_PredictedEqualsCursor()
+    {
+        var engine = new SimulationEngine();
+        engine.SetMonitors([s_monitor]);
+        var position = new Vector2(400, 300);
+        engine.SetCursor(position, Vector2.Zero);
+
+        engine.Context.Cursor.Should().Be(position);
+        engine.Context.CursorPredicted.Should().Be(position);
+        engine.Context.CursorPrevious.Should().Be(position);
+        engine.Context.CursorScale.Should().Be(1f);
+    }
+
+    [Fact]
+    public void SetCursor_Moving_PredictedLeadsByLatencyTimesVelocity()
+    {
+        var engine = new SimulationEngine();
+        engine.SetMonitors([s_monitor]);
+        engine.SetCursor(new Vector2(100, 200), Vector2.Zero);
+        var velocity = new Vector2(400, 0);
+        engine.SetCursor(new Vector2(100, 200), velocity);
+
+        engine.Context.CursorPredicted.X.Should().BeApproximately(100f + (400f * SimulationEngine.CursorLatency), 1e-3f);
+        engine.Context.CursorPredicted.Y.Should().Be(200f);
+        engine.Context.CursorPrevious.Should().Be(new Vector2(100, 200));
+    }
+
+    [Fact]
+    public void SetCursor_FastMove_PredictionIsCapped()
+    {
+        var engine = new SimulationEngine();
+        engine.SetMonitors([s_monitor]);
+        engine.SetCursor(Vector2.Zero, Vector2.Zero);
+        engine.SetCursor(Vector2.Zero, new Vector2(20_000, 0));
+
+        float lead = engine.Context.CursorPredicted.X - engine.Context.Cursor.X;
+        lead.Should().BeApproximately(SimulationEngine.MaxCursorPrediction, 1e-3f);
+    }
+
+    [Fact]
+    public void SetCursor_OnSecondMonitor_UsesThatMonitorsScale()
+    {
+        var primary = new MonitorInfo(
+            @"\\.\DISPLAY1", PixelRect.FromSize(0, 0, 1920, 1080), PixelRect.FromSize(0, 0, 1920, 1032), MonitorInfo.DefaultDpi, IsPrimary: true);
+        var secondary = new MonitorInfo(
+            @"\\.\DISPLAY2", PixelRect.FromSize(1920, 0, 1920, 1080), PixelRect.FromSize(1920, 0, 1920, 1032), MonitorInfo.DefaultDpi * 2, IsPrimary: false);
+        var engine = new SimulationEngine();
+        engine.SetMonitors([primary, secondary]);
+        engine.SetCursor(new Vector2(2000, 100), new Vector2(100, 0));
+
+        engine.Context.PixelScale.Should().Be(1f);
+        engine.Context.CursorScale.Should().Be(2f);
+    }
+
+    [Fact]
+    public void SetCursor_OutsideAllMonitors_FallsBackToPixelScale()
+    {
+        var engine = new SimulationEngine();
+        engine.SetMonitors([s_monitor]);
+        engine.SetCursor(new Vector2(-5000, -5000), new Vector2(50, 0));
+
+        engine.Context.CursorScale.Should().Be(engine.Context.PixelScale);
+    }
+
     private static (SimulationEngine Engine, TestDropsEffect Drops) Create(ulong seed = 1)
     {
         var engine = new SimulationEngine((uint)seed);
