@@ -6,8 +6,8 @@ namespace Sillfall.Core.Effects.Snow;
 /// <para>
 /// Heights are in pixels. Volumes are in square pixels (height times bin width), so snow keeps its amount
 /// when bins are resampled. Every operation keeps the books: the volume on the field plus everything that
-/// was shed (<see cref="LeftShed"/>, <see cref="RightShed"/>, <see cref="TakeAll"/>, <see cref="Shed"/>) or
-/// melted (<see cref="Melt"/>) always equals the volume added.
+/// was shed (<see cref="LeftShed"/>, <see cref="RightShed"/>, <see cref="TakeAll"/>, <see cref="Shed"/>),
+/// lifted (<see cref="Lift"/>), or melted (<see cref="Melt"/>) always equals the volume added.
 /// </para>
 /// </summary>
 public sealed class SnowField
@@ -194,6 +194,22 @@ public sealed class SnowField
         }
 
         return melted * BinWidth;
+    }
+
+    /// <summary>
+    /// Removes up to <paramref name="height"/> pixels from <paramref name="bin"/> and returns the taken volume
+    /// in square pixels. Used for cursor brushing and spindrift. Never goes negative; does not mark the field bare.
+    /// </summary>
+    public float Lift(int bin, float height)
+    {
+        if (bin < 0 || bin >= _height.Length || height <= 0f)
+        {
+            return 0f;
+        }
+
+        float taken = MathF.Min(_height[bin], height);
+        _height[bin] -= taken;
+        return taken * BinWidth;
     }
 
     /// <summary>

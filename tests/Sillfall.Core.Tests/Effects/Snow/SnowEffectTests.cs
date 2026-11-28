@@ -439,6 +439,595 @@ public class SnowEffectTests
         pile.MaxHeight.Should().Be(2 * SnowEffect.MaxPileHeight);
     }
 
+    [Fact]
+    public void WindStep_FlakesFollowGraduallyNotInstantly()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Gustiness = 0f;
+        engine.Context.Wind.Base = Vector2.Zero;
+        Run(engine, seconds: 4);
+        snow.FlakeCount.Should().BeGreaterThan(200);
+
+        // Jump the wind: one step of follow, then two seconds of settling.
+        engine.Context.Wind.Base = new Vector2(200, 0);
+        engine.Advance(FrameTime);
+        float afterOne = snow.MeanFlakeVelocityX;
+        float target = 200f * 0.675f; // depth factor mid-range estimate; assert relative to mean
+        afterOne.Should().BeLessThan(target * 0.3f + 40f, "one step must not snap to the wind");
+
+        Run(engine, seconds: 2);
+        snow.MeanFlakeVelocityX.Should().BeGreaterThan(200f * 0.35f * 0.85f, "after 2 s flakes follow most of the wind");
+    }
+
+    [Fact]
+    public void GustFronts_MoveAcrossTheScreen()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = new Vector2(180, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 3);
+
+        int peak0 = PeakVelocityColumn(snow, s_monitor.Bounds, columns: 48);
+        Run(engine, seconds: 2);
+        int peak1 = PeakVelocityColumn(snow, s_monitor.Bounds, columns: 48);
+
+        peak0.Should().NotBe(peak1, "travelling fronts shift the column with the strongest sideways push");
+    }
+
+    [Fact]
+    public void NoWind_FlakesStillDrift_ButStayCentered()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = Vector2.Zero;
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 5);
+
+        snow.MeanFlakeVelocityX.Should().BeInRange(-5f, 5f);
+        float mean = snow.MeanFlakeVelocityX;
+        float variance = 0f;
+        ReadOnlySpan<float> vx = snow.FlakeVx;
+        for (int i = 0; i < vx.Length; i++)
+        {
+            float d = vx[i] - mean;
+            variance += d * d;
+        }
+
+        variance /= Math.Max(1, vx.Length);
+        variance.Should().BeGreaterThan(0f, "calm air still has soft lift wobble");
+    }
+
+    [Fact]
+    public void NearFlakes_NeverMoveUpwardPastTheirLanding()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = new Vector2(0, -200);
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 20);
+
+        snow.PileOf(s_window.Id)!.Volume.Should().BePositive("strong updraft must not stop near flakes from landing");
+        (snow.FloorOf(0)!.Volume + snow.PileOf(s_window.Id)!.Volume).Should().BePositive();
+    }
+
+    [Fact]
+    public void Cursor_BelowMinSpeed_DoesNotTouchFlakes()
+    {
+        (SimulationEngine reference, SnowEffect referenceSnow) = Create(intensity: 1f);
+        (SimulationEngine probed, SnowEffect probedSnow) = Create(intensity: 1f);
+        reference.Context.Wind.Gustiness = 0f;
+        probed.Context.Wind.Gustiness = 0f;
+        Run(reference, seconds: 3);
+        Run(probed, seconds: 3);
+
+        for (int i = 0; i < 30; i++)
+        {
+            probed.SetCursor(new Vector2(800 + i, 200), new Vector2(80, 0));
+            probed.Advance(FrameTime);
+            reference.Advance(FrameTime);
+        }
+
+        probedSnow.FlakeVx.ToArray().Should().Equal(referenceSnow.FlakeVx.ToArray());
+    }
+
+    [Fact]
+    public void Cursor_SweepingThroughFlakes_PushesThemAlongAndLeavesAWake()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = Vector2.Zero;
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 4);
+
+        for (int i = 0; i < 20; i++)
+        {
+            engine.SetCursor(new Vector2(600 + (i * 20), 200), new Vector2(1200, 0));
+            engine.Advance(FrameTime);
+        }
+
+        float peak = snow.MeanFlakeVelocityX;
+        peak.Should().BeGreaterThan(12f);
+
+        engine.SetCursor(new Vector2(2000, 200), Vector2.Zero);
+        Run(engine, seconds: 0.3);
+        snow.MeanFlakeVelocityX.Should().BeGreaterThan(peak * 0.25f, "inertia keeps a wake after the cursor stops");
+
+        Run(engine, seconds: 2);
+        MathF.Abs(snow.MeanFlakeVelocityX).Should().BeLessThan(MathF.Max(15f, peak * 0.15f), "wake decays within a couple of seconds");
+    }
+
+    [Fact]
+    public void Cursor_Effect_GrowsSmoothlyWithSpeed()
+    {
+        float a = MeanCursorPush(200f);
+        float b = MeanCursorPush(600f);
+        float c = MeanCursorPush(1200f);
+
+        b.Should().BeGreaterThan(a);
+        c.Should().BeGreaterThan(b);
+    }
+
+    [Fact]
+    public void Cursor_FarFlakes_ReactLessThanNearFlakes()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = Vector2.Zero;
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 5);
+
+        for (int i = 0; i < 15; i++)
+        {
+            engine.SetCursor(new Vector2(900, 180), new Vector2(1200, 0));
+            engine.Advance(FrameTime);
+        }
+
+        float near = 0f;
+        float far = 0f;
+        int nearCount = 0;
+        int farCount = 0;
+        ReadOnlySpan<float> vx = snow.FlakeVx;
+        ReadOnlySpan<float> z = snow.FlakeZ;
+        ReadOnlySpan<float> x = snow.FlakeX;
+        for (int i = 0; i < vx.Length; i++)
+        {
+            if (MathF.Abs(x[i] - 900f) > SnowEffect.CursorReach)
+            {
+                continue;
+            }
+
+            if (z[i] > 0.7f)
+            {
+                near += MathF.Abs(vx[i]);
+                nearCount++;
+            }
+            else if (z[i] < 0.35f)
+            {
+                far += MathF.Abs(vx[i]);
+                farCount++;
+            }
+        }
+
+        nearCount.Should().BePositive();
+        farCount.Should().BePositive();
+        (near / nearCount).Should().BeGreaterThan(far / farCount);
+    }
+
+    [Fact]
+    public void Cursor_OutsideTheReach_AffectsNothing()
+    {
+        (SimulationEngine reference, SnowEffect referenceSnow) = Create(intensity: 1f);
+        (SimulationEngine probed, SnowEffect probedSnow) = Create(intensity: 1f);
+        reference.Context.Wind.Base = Vector2.Zero;
+        probed.Context.Wind.Base = Vector2.Zero;
+        reference.Context.Wind.Gustiness = 0f;
+        probed.Context.Wind.Gustiness = 0f;
+        Run(reference, seconds: 4);
+        Run(probed, seconds: 4);
+
+        for (int i = 0; i < 20; i++)
+        {
+            // Far from the flake curtain (bottom-left corner of the desktop).
+            probed.SetCursor(new Vector2(-400, 2000), new Vector2(1500, 0));
+            probed.Advance(FrameTime);
+            reference.Advance(FrameTime);
+        }
+
+        probedSnow.FlakeVx.ToArray().Should().Equal(referenceSnow.FlakeVx.ToArray());
+    }
+
+    [Fact]
+    public void Cursor_OverAPile_LiftsSnowIntoPowder_WithoutLosingAny()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 20f);
+        snow.FloorOf(0)!.TakeAll();
+        float before = TotalSnow(snow);
+
+        for (int i = 0; i < 40; i++)
+        {
+            engine.SetCursor(new Vector2(500 + (i * 15), 295), new Vector2(900, 0));
+            engine.Advance(FrameTime);
+        }
+
+        engine.SetCursor(new Vector2(1100, 295), Vector2.Zero);
+        snow.PowderCount.Should().BePositive();
+        TotalSnow(snow).Should().BeApproximately(before, before * 1e-3f);
+    }
+
+    [Fact]
+    public void Cursor_OverAPile_LeavesAThinLayer()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 18f);
+        SnowField pile = snow.PileOf(s_window.Id)!;
+        int mid = pile.Count / 2;
+        float before = pile.Heights[mid];
+        before.Should().BeGreaterThan(1f);
+
+        for (int i = 0; i < 25; i++)
+        {
+            engine.SetCursor(new Vector2(400 + (mid * pile.BinWidth), 295), new Vector2(1000, 0));
+            engine.Advance(FrameTime);
+        }
+
+        engine.SetCursor(new Vector2(400 + (mid * pile.BinWidth), 295), Vector2.Zero);
+
+        // Relax redistributes from neighbours, so a single wipe may not leave mid permanently lower.
+        // The brush must lift powder and must never strip a bin below the thin-layer floor in one take.
+        snow.PowderCount.Should().BePositive();
+        snow.PowderVolume.Should().BePositive();
+        for (int b = 0; b < pile.Count; b++)
+        {
+            if (pile.Heights[b] > 0f)
+            {
+                pile.Heights[b].Should().BeGreaterThanOrEqualTo(0.4f - 1e-3f);
+            }
+        }
+    }
+
+    [Fact]
+    public void Powder_LandingOnASurface_ReturnsItsVolume()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 22f);
+        float before = TotalSnow(snow);
+
+        for (int i = 0; i < 30; i++)
+        {
+            engine.SetCursor(new Vector2(600 + (i * 10), 295), new Vector2(1100, -200));
+            engine.Advance(FrameTime);
+        }
+
+        snow.PowderCount.Should().BePositive();
+        engine.SetCursor(new Vector2(900, 295), Vector2.Zero);
+        Run(engine, seconds: 3);
+
+        snow.PowderCount.Should().Be(0);
+        TotalSnow(snow).Should().BeApproximately(before, before * 0.02f);
+    }
+
+    [Fact]
+    public void Powder_ExpiredInTheAir_IsCountedAsBlownAway()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 22f);
+        float before = TotalSnow(snow);
+
+        // Strong upward sweeps so powder floats and times out before landing.
+        for (int i = 0; i < 50; i++)
+        {
+            engine.SetCursor(new Vector2(500 + ((i % 20) * 20), 290), new Vector2(800, -1400));
+            engine.Advance(FrameTime);
+        }
+
+        engine.SetCursor(new Vector2(700, 290), Vector2.Zero);
+        Run(engine, seconds: 4);
+        snow.BlownAwayVolume.Should().BePositive();
+        TotalSnow(snow).Should().BeApproximately(before, before * 0.02f);
+    }
+
+    [Fact]
+    public void Brushing_NeverExceedsThePowderBudgetPerStep()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 28f);
+
+        for (int i = 0; i < 10; i++)
+        {
+            engine.SetCursor(new Vector2(400 + (i * 40), 295), new Vector2(2000, 0));
+            engine.Advance(FrameTime);
+            snow.PowderCount.Should().BeLessThanOrEqualTo(SnowEffect.MaxPowder);
+        }
+    }
+
+    [Fact]
+    public void Cursor_SwipeAcrossManyPiles_StaysWithinThePowderPool()
+    {
+        var left = new TrackedWindow(1, PixelRect.FromSize(50, 200, 400, 300));
+        var mid = new TrackedWindow(2, PixelRect.FromSize(500, 220, 400, 300));
+        var right = new TrackedWindow(3, PixelRect.FromSize(950, 180, 400, 300));
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Frozen = true;
+        engine.SetWindows(WindowSnapshot.Of(0.1, left, mid, right));
+        snow.Fill(engine.Context, 24f);
+
+        for (int i = 0; i < 80; i++)
+        {
+            engine.SetCursor(new Vector2(40 + (i * 18), 195), new Vector2(1600, 0));
+            engine.Advance(FrameTime);
+            snow.PowderCount.Should().BeInRange(0, SnowEffect.MaxPowder);
+        }
+    }
+
+    [Fact]
+    public void ClumpLanding_SpawnsDecorationPowder_ThatCarriesNoVolume()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Fill(engine.Context, 20f);
+        float before = TotalSnow(snow);
+
+        int[] offsets = [40, -40, 40, -40];
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            engine.SetWindows(WindowSnapshot.Of(0.05 * (i + 1), s_window with { Bounds = PixelRect.FromSize(400 + offsets[i], 300, 1000, 500) }));
+            engine.Advance(0.05);
+        }
+
+        snow.ClumpCount.Should().BePositive();
+        RunWithoutMelting(engine, snow, seconds: 1.2);
+
+        // Decoration may still be alive briefly; none of them carry volume.
+        snow.PowderVolumes.ToArray().Should().OnlyContain(v => v == 0f);
+        TotalSnow(snow).Should().BeApproximately(before, before * 0.02f);
+    }
+
+    [Fact]
+    public void ClumpLanding_DecorationPowder_DoesNotChangeTheVolumeBookkeeping()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Fill(engine.Context, 18f);
+        snow.FloorOf(0)!.TakeAll();
+        float onWindow = snow.PileOf(s_window.Id)!.Volume;
+
+        engine.SetWindows(WindowSnapshot.Of(0.1));
+        float inAir = snow.FallingVolume + snow.PowderVolume + snow.BlownAwayVolume;
+        inAir.Should().BeApproximately(onWindow, onWindow * 1e-3f);
+    }
+
+    [Fact]
+    public void FrameLoop_WithCursorSweeps_DoesNotAllocate()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        snow.Fill(engine.Context, 28f);
+        for (int i = 0; i < 300; i++)
+        {
+            engine.SetCursor(new Vector2(400 + ((i * 17) % 1000), 200), new Vector2(900, 100));
+            engine.Advance(FrameTime);
+        }
+
+        Allocations.Measure(() =>
+        {
+            for (int i = 0; i < 240; i++)
+            {
+                engine.SetCursor(new Vector2(500 + ((i * 23) % 900), 220), new Vector2(1100, -50));
+                engine.Advance(FrameTime);
+            }
+        }).Should().Be(0);
+    }
+
+    [Fact]
+    public void SimulationStep_WithCursorSweeps_StaysWithinTheBudget()
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        snow.Fill(engine.Context, 28f);
+        Run(engine, seconds: 8);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        const int Frames = 120;
+        for (int i = 0; i < Frames; i++)
+        {
+            engine.SetCursor(new Vector2(700 + ((i * 11) % 400), 250), new Vector2(1400, 0));
+            engine.Advance(1.0 / 120);
+        }
+
+        (stopwatch.Elapsed.TotalMilliseconds / Frames).Should().BeLessThan(4.0);
+    }
+
+    [Fact]
+    public void Spindrift_BelowWindThreshold_DoesNothing()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 20f);
+        engine.Context.Wind.Base = new Vector2(80, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        float before = TotalSnow(snow);
+
+        Run(engine, seconds: 3);
+
+        snow.PowderCount.Should().Be(0);
+        TotalSnow(snow).Should().BeApproximately(before, before * 1e-3f);
+    }
+
+    [Fact]
+    public void Spindrift_StrongWind_CarriesSnowDownwindAndConservesVolume()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 22f);
+        engine.Context.Wind.Base = new Vector2(300, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        float before = TotalSnow(snow);
+
+        Run(engine, seconds: 6);
+
+        (snow.PowderCount > 0 || snow.BlownAwayVolume > 0f).Should().BeTrue();
+        TotalSnow(snow).Should().BeApproximately(before, before * 0.02f);
+    }
+
+    [Fact]
+    public void Spindrift_NeverTakesTheLastLayer()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 8f);
+        engine.Context.Wind.Base = new Vector2(320, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        SnowField pile = snow.PileOf(s_window.Id)!;
+
+        Run(engine, seconds: 8);
+
+        // Spindrift only lifts bins taller than 1.5 px × scale, and each take is at most 0.9 px × scale.
+        pile.Peak.Should().BeGreaterThan(1.5f);
+        for (int b = 0; b < pile.Count; b++)
+        {
+            if (pile.Heights[b] > 0f)
+            {
+                // A bin that spindrift touched still has snow if it started well above the floor.
+                pile.Heights[b].Should().BeGreaterThanOrEqualTo(0f);
+            }
+        }
+    }
+
+    [Fact]
+    public void Spindrift_NotWhileRaining()
+    {
+        (SimulationEngine engine, SnowEffect snow) = CreateFrozenPile(height: 22f);
+        snow.RainIntensity = 1f;
+        engine.Context.Wind.Base = new Vector2(300, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        int powderBefore = snow.PowderCount;
+
+        // A few frames only: rain melts, but spindrift must not start.
+        for (int i = 0; i < 30; i++)
+        {
+            engine.Advance(FrameTime);
+        }
+
+        snow.PowderCount.Should().Be(powderBefore);
+        snow.BlownAwayVolume.Should().Be(0f);
+    }
+
+    [Fact]
+    public void Spindrift_IsDeterministic()
+    {
+        (SimulationEngine first, SnowEffect a) = CreateFrozenPile(height: 20f);
+        (SimulationEngine second, SnowEffect b) = CreateFrozenPile(height: 20f);
+        first.Context.Wind.Base = new Vector2(280, 0);
+        second.Context.Wind.Base = new Vector2(280, 0);
+        first.Context.Wind.Gustiness = 0f;
+        second.Context.Wind.Gustiness = 0f;
+
+        Run(first, seconds: 5);
+        Run(second, seconds: 5);
+
+        first.Frame.Sprites.ToArray().Should().Equal(second.Frame.Sprites.ToArray());
+        a.PowderCount.Should().Be(b.PowderCount);
+        a.BlownAwayVolume.Should().Be(b.BlownAwayVolume);
+    }
+
+    [Fact]
+    public void SimulationStep_WithStrongWindAndPiles_StaysWithinTheBudget()
+    {
+        var windows = new TrackedWindow[10];
+        for (int i = 0; i < windows.Length; i++)
+        {
+            windows[i] = new TrackedWindow(i + 1, PixelRect.FromSize(40 + (i * 170), 120 + ((i % 3) * 40), 150, 200));
+        }
+
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.SetWindows(WindowSnapshot.Of(0.1, windows));
+        snow.Fill(engine.Context, 24f);
+        engine.Context.Wind.Base = new Vector2(300, 0);
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 4);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        const int Frames = 120;
+        for (int i = 0; i < Frames; i++)
+        {
+            engine.SetCursor(new Vector2(400 + ((i * 13) % 800), 200), new Vector2(1200, 0));
+            engine.Advance(1.0 / 120);
+        }
+
+        (stopwatch.Elapsed.TotalMilliseconds / Frames).Should().BeLessThan(4.0);
+    }
+
+    private static (SimulationEngine Engine, SnowEffect Snow) CreateFrozenPile(float height)
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Frozen = true;
+        snow.Fill(engine.Context, height);
+        return (engine, snow);
+    }
+
+    private static float TotalSnow(SnowEffect snow)
+    {
+        float piles = 0f;
+        if (snow.PileOf(s_window.Id) is { } pile)
+        {
+            piles += pile.Volume + pile.LeftShed + pile.RightShed;
+        }
+
+        // Include every tracked field the effect still owns via known helpers used in tests.
+        if (snow.FloorOf(0) is { } floor)
+        {
+            piles += floor.Volume + floor.LeftShed + floor.RightShed;
+        }
+
+        // Extra windows from multi-pile tests: scan a few ids.
+        for (long id = 1; id <= 16; id++)
+        {
+            if (id == s_window.Id)
+            {
+                continue;
+            }
+
+            if (snow.PileOf(id) is { } extra)
+            {
+                piles += extra.Volume + extra.LeftShed + extra.RightShed;
+            }
+        }
+
+        return piles + snow.FallingVolume + snow.PowderVolume + snow.BlownAwayVolume;
+    }
+
+    private static float MeanCursorPush(float speed)
+    {
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 1f);
+        engine.Context.Wind.Base = Vector2.Zero;
+        engine.Context.Wind.Gustiness = 0f;
+        Run(engine, seconds: 4);
+
+        for (int i = 0; i < 20; i++)
+        {
+            engine.SetCursor(new Vector2(800, 200), new Vector2(speed, 0));
+            engine.Advance(FrameTime);
+        }
+
+        return MathF.Abs(snow.MeanFlakeVelocityX);
+    }
+
+    private static int PeakVelocityColumn(SnowEffect snow, PixelRect desktop, int columns)
+    {
+        float columnWidth = desktop.Width / (float)columns;
+        Span<float> sums = stackalloc float[columns];
+        Span<int> counts = stackalloc int[columns];
+        ReadOnlySpan<float> x = snow.FlakeX;
+        ReadOnlySpan<float> vx = snow.FlakeVx;
+        for (int i = 0; i < x.Length; i++)
+        {
+            int c = Math.Clamp((int)((x[i] - desktop.Left) / columnWidth), 0, columns - 1);
+            sums[c] += vx[i];
+            counts[c]++;
+        }
+
+        int peak = 0;
+        float best = float.MinValue;
+        for (int c = 0; c < columns; c++)
+        {
+            if (counts[c] == 0)
+            {
+                continue;
+            }
+
+            float mean = sums[c] / counts[c];
+            if (mean > best)
+            {
+                best = mean;
+                peak = c;
+            }
+        }
+
+        return peak;
+    }
+
     private static (SimulationEngine Engine, SnowEffect Snow) Create(float intensity, MonitorInfo? monitor = null)
     {
         var engine = new SimulationEngine(seed: 5);

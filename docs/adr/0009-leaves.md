@@ -59,4 +59,5 @@ of their surface).
 ## Consequences
 
 - Cursor is available to all effects (`SimulationContext.Cursor`, `CursorVelocity`). Grass (M8) can use it for pushing aside.
+  Snow (ADR-0007 amendment 2026-11, snow v2) uses an analogous cursor force but soft-ramped (no speed cliff).
 - **Sandbox:** `--effect=leaves --scatter-leaves` or keys L and K to test. Drag the mouse over an edge or shake a window.

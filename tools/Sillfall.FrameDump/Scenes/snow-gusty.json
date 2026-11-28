@@ -1,0 +1,13 @@
+{
+  // Gusty snow: strong wind so travelling gust fronts and spindrift show on two piled windows.
+  "name": "snow-gusty",
+  "seed": 27,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 2, "x": 360, "y": 100, "width": 220, "height": 160 },
+    { "id": 1, "x": 40, "y": 160, "width": 280, "height": 180 }
+  ],
+  "effects": { "snow": 0.9, "snowFill": 18 },
+  "wind": { "x": 200, "gustiness": 0.85 },
+  "captures": [ 1.5, 3.0, 4.5, 6.0 ]
+}

@@ -181,4 +181,33 @@ public class SnowFieldTests
         taken.Should().BeApproximately(40f, Tolerance);
         field.IsEmpty.Should().BeTrue();
     }
+
+    [Fact]
+    public void Lift_RemovesAtMostWhatIsThere_AndReturnsVolume()
+    {
+        var field = new SnowField(width: 100, binWidth: 2, maxHeight: 28, maxSlope: 2);
+        field.Add(localX: 10, volume: 10);
+        field.IsBare.Should().BeFalse();
+
+        float taken = field.Lift(5, height: 100);
+
+        taken.Should().BeApproximately(10f, Tolerance);
+        field.Heights[5].Should().Be(0f);
+        field.IsBare.Should().BeFalse("lifting does not mark the field bare");
+        field.Lift(5, height: 1f).Should().Be(0f);
+    }
+
+    [Fact]
+    public void Lift_ThenAdd_RestoresTheOriginalVolume()
+    {
+        var field = new SnowField(width: 100, binWidth: 2, maxHeight: 28, maxSlope: 2);
+        field.Add(localX: 20, volume: 16);
+        float before = field.Volume;
+
+        float lifted = field.Lift(field.BinAt(20), height: 3f);
+        field.Add(20, lifted);
+
+        field.Volume.Should().BeApproximately(before, Tolerance);
+        lifted.Should().BeApproximately(6f, Tolerance, "3 px × 2 px bin");
+    }
 }
