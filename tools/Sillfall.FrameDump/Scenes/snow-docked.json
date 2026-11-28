@@ -1,0 +1,18 @@
+{
+  // Two docked windows (0 px and 3 px gap) plus one with a 60 px gap. The seam must stay empty;
+  // under the overhang less snow accumulates (snow v3).
+  "name": "snow-docked",
+  "seed": 31,
+  "monitor": { "width": 640, "height": 720, "taskbar": 30 },
+  "windows": [
+    { "id": 3, "x": 40, "y": 40, "width": 280, "height": 200 },
+    { "id": 2, "x": 40, "y": 240, "width": 280, "height": 200 },
+    { "id": 1, "x": 360, "y": 40, "width": 240, "height": 140 },
+    { "id": 4, "x": 360, "y": 243, "width": 240, "height": 200 },
+    { "id": 5, "x": 40, "y": 500, "width": 240, "height": 160 },
+    { "id": 6, "x": 360, "y": 500, "width": 240, "height": 100 }
+  ],
+  "effects": { "snow": 1.0 },
+  "wind": { "x": 20, "gustiness": 0.2 },
+  "captures": [ 8.0, 20.0 ]
+}

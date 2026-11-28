@@ -1,0 +1,14 @@
+{
+  // Long heavy snow on windows of different widths and the floor: no plateaus, varied peaks (snow v3).
+  "name": "snow-drifts",
+  "seed": 33,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 40, "y": 120, "width": 120, "height": 180 },
+    { "id": 2, "x": 200, "y": 100, "width": 280, "height": 200 },
+    { "id": 3, "x": 520, "y": 140, "width": 80, "height": 160 }
+  ],
+  "effects": { "snow": 1.0 },
+  "wind": { "x": 40, "gustiness": 0.35 },
+  "captures": [ 60.0, 180.0, 600.0 ]
+}

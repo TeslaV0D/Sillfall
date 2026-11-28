@@ -1,0 +1,14 @@
+{
+  // Two side-by-side windows sharing a top edge, plus a taller wall beside them (snow v3).
+  "name": "snow-side-by-side",
+  "seed": 32,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 3, "x": 40, "y": 80, "width": 160, "height": 260 },
+    { "id": 1, "x": 202, "y": 160, "width": 180, "height": 180 },
+    { "id": 2, "x": 384, "y": 160, "width": 180, "height": 180 }
+  ],
+  "effects": { "snow": 1.0 },
+  "wind": { "x": 10, "gustiness": 0.1 },
+  "captures": [ 12.0, 30.0 ]
+}
