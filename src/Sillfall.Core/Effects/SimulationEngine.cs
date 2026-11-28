@@ -22,6 +22,16 @@ public sealed class SimulationEngine
     private readonly RenderFrame _frame = new();
     private readonly Dictionary<WindowEventKind, long> _eventCounts = [];
     private bool _surfacesDirty = true;
+    private bool _cursorSeen;
+
+    /// <summary>
+    /// How far ahead of the sampled pointer snow wake/brush aims, in seconds (estimate ≈ 1.5 frames at 60 Hz).
+    /// Tune on hardware when <c>SILLFALL_DEBUG_CURSOR=1</c> shows residual lag.
+    /// </summary>
+    public const float CursorLatency = 0.025f;
+
+    /// <summary>Largest prediction lead in pixels at 100 % cursor scale (estimate).</summary>
+    public const float MaxCursorPrediction = 32f;
 
     public SimulationEngine(uint seed = 1, double step = FixedStepClock.DefaultStep)
     {
@@ -123,8 +133,48 @@ public sealed class SimulationEngine
 
     public void SetCursor(Vector2 position, Vector2 velocity)
     {
+        Context.CursorPrevious = _cursorSeen ? Context.Cursor : position;
+        _cursorSeen = true;
         Context.Cursor = position;
         Context.CursorVelocity = velocity;
+        Context.CursorScale = ScaleUnderCursor(position, Context.Monitors, Context.PixelScale);
+        Context.CursorPredicted = PredictCursor(position, velocity, Context.CursorScale);
+    }
+
+    /// <summary>Latency-compensated pointer: leads by <see cref="CursorLatency"/> · velocity, capped.</summary>
+    internal static Vector2 PredictCursor(Vector2 position, Vector2 velocity, float cursorScale)
+    {
+        float speed = velocity.Length();
+        if (speed < 1e-3f)
+        {
+            return position;
+        }
+
+        Vector2 lead = velocity * CursorLatency;
+        float maxLead = MaxCursorPrediction * MathF.Max(cursorScale, 1e-6f);
+        float leadLength = lead.Length();
+        if (leadLength > maxLead)
+        {
+            lead *= maxLead / leadLength;
+        }
+
+        return position + lead;
+    }
+
+    /// <summary>Scale of the monitor containing <paramref name="position"/>, else <paramref name="fallback"/>.</summary>
+    internal static float ScaleUnderCursor(Vector2 position, IReadOnlyList<MonitorInfo> monitors, float fallback)
+    {
+        int x = (int)MathF.Floor(position.X);
+        int y = (int)MathF.Floor(position.Y);
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            if (monitors[i].Bounds.Contains(x, y))
+            {
+                return monitors[i].ScaleFactor;
+            }
+        }
+
+        return fallback;
     }
 
     /// <summary>

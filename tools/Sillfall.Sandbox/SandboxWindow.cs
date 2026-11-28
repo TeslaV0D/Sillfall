@@ -38,6 +38,7 @@ internal sealed class SandboxWindow : IDisposable
     private readonly WindowSnapshot _snapshot = new();
     private readonly RenderFrame _scene = new();
     private readonly HWND _window;
+    private readonly bool _debugCursor;
     private IOverlaySurface? _surface;
     private PixelSize _size;
     private bool _showSurfaces;
@@ -68,6 +69,7 @@ internal sealed class SandboxWindow : IDisposable
         _engine.Add(_rain);
         _engine.Add(_snow);
         _engine.Add(_leaves);
+        _debugCursor = CursorDebugMarkers.IsEnabledByEnvironment();
         _window = CreateWindow();
 
         _desktop.Add(PixelRect.FromSize(80, 120, 460, 300));
@@ -131,6 +133,11 @@ internal sealed class SandboxWindow : IDisposable
             foreach (Sprite sprite in _engine.Frame.Sprites)
             {
                 _scene.Add(sprite);
+            }
+
+            if (_debugCursor)
+            {
+                CursorDebugMarkers.Emit(_scene, _engine.Context);
             }
 
             // Fog and sunlight are layers, not sprites, and need the windows as occluders (finding F-14), like the

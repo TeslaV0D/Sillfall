@@ -33,8 +33,27 @@ public sealed class SimulationContext
     /// <summary>Cursor position in desktop pixels.</summary>
     public Vector2 Cursor { get; internal set; }
 
+    /// <summary>
+    /// Cursor position on the previous <see cref="SimulationEngine.SetCursor"/> sample. Brush paths sweep the
+    /// capsule from here to <see cref="CursorPredicted"/> so a fast flick does not skip bins between frames.
+    /// </summary>
+    public Vector2 CursorPrevious { get; internal set; }
+
+    /// <summary>
+    /// Latency-compensated cursor for snow wake and brushing: <c>Cursor + Velocity * CursorLatency</c>, capped.
+    /// Equals <see cref="Cursor"/> while the pointer is still. Tune <see cref="SimulationEngine.CursorLatency"/>
+    /// on hardware (snow v2.1 estimate).
+    /// </summary>
+    public Vector2 CursorPredicted { get; internal set; }
+
     /// <summary>Cursor velocity in pixels per second.</summary>
     public Vector2 CursorVelocity { get; internal set; }
+
+    /// <summary>
+    /// Scale of the monitor that contains the cursor (<c>Dpi / 96</c>), or <see cref="PixelScale"/> when none does.
+    /// Cursor radii and speed caps use this; other effect sizes stay on <see cref="PixelScale"/>.
+    /// </summary>
+    public float CursorScale { get; internal set; } = 1f;
 
     /// <summary>Simulated time in seconds.</summary>
     public double Time { get; internal set; }
