@@ -1264,6 +1264,9 @@ public sealed class SnowEffect : IEffectSystem
         EmitShedClumps(key, next, context);
     }
 
+    /// <summary>Random spread for a clump leaving a window end, in px/s at 100 %.</summary>
+    private Vector2 ShedScatter() => new(_random.NextFloat(-40f, 40f), _random.NextFloat(-70f, 10f));
+
     private static Vector2 ClampLength(Vector2 value, float max)
     {
         float lengthSquared = value.LengthSquared();
@@ -1433,9 +1436,11 @@ public sealed class SnowEffect : IEffectSystem
 
         float clump = ClumpVolume * _scale * _scale;
         var velocity = new Vector2(Math.Clamp(worldVelocityX, -MaxShedSpeed * _scale, MaxShedSpeed * _scale), 0f);
+        // Each clump gets its own speed and a little lift, so a hard jerk scatters the snow instead of stringing it
+        // out in a straight line of equally spaced clumps.
         while (field.LeftShed >= clump)
         {
-            if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(-15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (_random.NextFloat(1f, 4f) * _scale), clump, (velocity * _random.NextFloat(0.6f, 1f)) + (ShedScatter() + new Vector2(-15f, 0f)) * _scale, bounds.Top, key.OwnerId))
             {
                 break;
             }
@@ -1445,7 +1450,7 @@ public sealed class SnowEffect : IEffectSystem
 
         while (field.RightShed >= clump)
         {
-            if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (_random.NextFloat(1f, 4f) * _scale), clump, (velocity * _random.NextFloat(0.6f, 1f)) + (ShedScatter() + new Vector2(15f, 0f)) * _scale, bounds.Top, key.OwnerId))
             {
                 break;
             }
