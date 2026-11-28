@@ -36,6 +36,9 @@ internal sealed record VisitorArt(
         new(VisitorKind.Drift, true, 61f, [new(28f, 36f), new(38f, 36f)], 2f, new(34f, 15f), new(53f, 42f)),
         new(VisitorKind.Sprout, true, 61.7f, [new(27.5f, 50f), new(36.5f, 50f)], 1.9f, new(32f, 8f), new(45f, 48f)),
         new(VisitorKind.Nim, true, 61f, [new(26.5f, 32f), new(33.5f, 32f)], 2f, new(30f, 22f), new(42f, 46f)),
+        new(VisitorKind.Frostl, true, 58.5f, [new(27f, 21f), new(37f, 21f)], 2.6f, new(32f, 8f), new(48f, 42f)),
+        new(VisitorKind.Brockel, true, 59f, [new(26f, 24f), new(38f, 24f)], 3f, new(32f, 6f), new(46f, 46f)),
+        new(VisitorKind.Nordwin, true, 59f, [new(27f, 21f), new(37f, 21f)], 2.4f, new(32f, 4f), new(50f, 40f)),
     ];
 
     public static VisitorArt Get(VisitorKind kind) => All[(int)kind];

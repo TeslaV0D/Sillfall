@@ -5,6 +5,7 @@ using Sillfall.Core.Localization;
 using Sillfall.Core.Overlay;
 using Sillfall.Core.Scenes;
 using Sillfall.Core.Settings;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Core.Visitors;
 using Sillfall.Core.Weather;
 using Sillfall.Platform.Overlay;
@@ -85,6 +86,8 @@ internal sealed class AppController
         window.VisitorArrived += OnVisitorArrived;
         window.VisitorCollected += OnVisitorCollected;
         window.VisitorDropped += (_, e) => PlaySound(VisitorSound.Sulk, e.Kind);
+        window.SnowModeChanged += OnSnowModeChanged;
+        window.SnowModeBlocked += OnSnowModeBlocked;
         _weatherTimer = CreateTimer(queue, s_weatherCheck, repeating: true, () =>
         {
             // Every half minute: ask the service when due, and follow the forecast from one hour to the next.
@@ -133,6 +136,28 @@ internal sealed class AppController
 
     /// <summary>Collects the visitor that came first: the keyboard and Narrator way (tray menu, Ctrl+Alt+V).</summary>
     public void CollectVisitor() => _window.CollectVisitor();
+
+    /// <summary>Toggles snow mode (tray / hotkey path).</summary>
+    public bool ToggleSnowMode() => _window.ToggleSnowMode();
+
+    /// <summary>Builds a snowman on the largest pile, for the tray / Narrator path.</summary>
+    public bool BuildSnowman()
+    {
+        if (_window.BuildSnowman(out string reason))
+        {
+            PollSnowPlayAchievements();
+            PlaySound(VisitorSound.Pling, VisitorKind.Tuck);
+            return true;
+        }
+
+        string text = reason switch
+        {
+            "too many sculptures" => Texts.Get("SnowPlay.Full"),
+            _ => Texts.Get("SnowPlay.NotEnoughSnow"),
+        };
+        _window.Tray?.ShowNotification(Texts.Get("Tray.BuildSnowman"), text);
+        return false;
+    }
 
     /// <summary>The weather sync's state; <see langword="null"/> when this run has none (smoke test).</summary>
     public WeatherSync? Weather => _weatherSync;
@@ -275,7 +300,7 @@ internal sealed class AppController
     {
         _visitorsOnScreen++;
         PlaySound(VisitorSound.Arrive, e.Kind);
-        string name = VisitorCatalog.Get(e.Kind).Name;
+        string name = VisitorCatalog.DisplayName(e.Kind);
         string how = Settings.Visitors.Interactive ? Texts.Format("Visitors.HowInteractive", Texts.Get("Visitors.ShortcutKeys")) : Texts.Format("Visitors.HowKeyboard", Texts.Get("Visitors.ShortcutKeys"));
         _window.Tray?.SetTooltip(Texts.Format("Visitors.VisitingTooltip", Core.AppInfo.Name, name, how));
         if (Settings.Visitors.Announce)
@@ -287,7 +312,8 @@ internal sealed class AppController
     private void OnVisitorCollected(object? sender, VisitorCollectedEventArgs e)
     {
         _visitorsOnScreen = Math.Max(0, _visitorsOnScreen - 1);
-        (VisitorAlbum album, CollectReward reward) = Album.Collect(e.Kind, e.Mood, DateTimeOffset.UtcNow);
+        (VisitorAlbum album, CollectReward reward) = Album.Collect(e.Kind, e.Mood, DateTimeOffset.UtcNow, e.SackFill);
+        PollSnowPlayAchievements();
         Album = album;
         try
         {
@@ -299,7 +325,7 @@ internal sealed class AppController
         }
 
         PlaySound(VisitorSound.Collect, e.Kind);
-        string name = VisitorCatalog.Get(e.Kind).Name;
+        string name = VisitorCatalog.DisplayName(e.Kind);
         var details = new List<string> { Texts.Format("Visitors.Points", reward.Points) };
         if (reward.FavouriteWeather)
         {
@@ -319,6 +345,65 @@ internal sealed class AppController
         _window.Tray?.ShowNotification(Texts.Format("Visitors.Collected", name), string.Join(", ", details) + ".");
         Apply();
         VisitorRewarded?.Invoke(this, reward);
+    }
+
+    private void OnSnowModeChanged(object? sender, EventArgs e)
+    {
+        PollSnowPlayAchievements();
+        if (_window.SnowModeOn)
+        {
+            PlaySound(VisitorSound.Pling, VisitorKind.Tuck);
+            _window.Tray?.ShowNotification(Texts.Get("SnowPlay.OnNotification"), Texts.Get("SnowPlay.OnNotificationBody"));
+        }
+
+        Apply();
+    }
+
+    private void OnSnowModeBlocked(object? sender, SnowPlayBlockReason reason)
+    {
+        string text = reason == SnowPlayBlockReason.Paused
+            ? Texts.Get("SnowPlay.BlockedPaused")
+            : Texts.Get("SnowPlay.BlockedSnow");
+        _window.Tray?.ShowNotification(Texts.Get("SnowPlay.Title"), text);
+    }
+
+    private void PollSnowPlayAchievements()
+    {
+        if (_window.ConsumeFirstSnowman())
+        {
+            (VisitorAlbum album, IReadOnlyList<Achievement> reached) = Album.RecordUserSculpture(Album.UserSculptures + 1, snowman: true);
+            SaveAlbum(album, reached);
+        }
+
+        if (_window.ConsumeBullseye())
+        {
+            (VisitorAlbum album, IReadOnlyList<Achievement> reached) = Album.Grant(Achievement.Bullseye);
+            SaveAlbum(album, reached);
+        }
+    }
+
+    private void SaveAlbum(VisitorAlbum album, IReadOnlyList<Achievement> reached)
+    {
+        Album = album;
+        try
+        {
+            _albumStore?.Save(album);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        foreach (Achievement achievement in reached)
+        {
+            _window.Tray?.ShowNotification(
+                Texts.Format("Visitors.NewAchievement", Achievements.Describe(achievement).Title),
+                Achievements.Describe(achievement).Description);
+        }
+
+        if (reached.Count > 0)
+        {
+            VisitorRewarded?.Invoke(this, new CollectReward(VisitorKind.Tuck, 0, Album.Combo, false, reached));
+        }
     }
 
     private void PlaySound(VisitorSound sound, VisitorKind kind)

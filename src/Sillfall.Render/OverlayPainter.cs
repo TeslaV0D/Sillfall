@@ -93,9 +93,9 @@ public sealed class OverlayPainter : IDisposable
             _sprites.Draw(target, size, MonitorArea(frame, size), sprites[backdrop..], frame.Opacity);
 
             // Visitors walk on top of the weather (PLAN.md, section 4.7), drawn with Direct2D on the same target.
-            if (scene.Visitors.Length > 0 || scene.Box.IsVisible)
+            if (scene.Visitors.Length > 0 || scene.Box.IsVisible || scene.Sculptures.Length > 0)
             {
-                DrawVisitors(target, MonitorArea(frame, size), scene.Visitors, scene.Box, frame.Opacity);
+                DrawVisitors(target, MonitorArea(frame, size), scene.Visitors, scene.Box, frame.Opacity, scene.Sculptures);
             }
 
             // App rules: windows of some processes stay clear. Their rectangles are cut back to transparent.
@@ -133,7 +133,13 @@ public sealed class OverlayPainter : IDisposable
     }
 
     /// <summary>Direct2D comes up on the first visitor: most frames never need it.</summary>
-    private void DrawVisitors(ID3D11RenderTargetView target, PixelRect area, ReadOnlySpan<Core.Rendering.VisitorPose> visitors, Core.Rendering.VisitorBox box, float opacity)
+    private void DrawVisitors(
+        ID3D11RenderTargetView target,
+        PixelRect area,
+        ReadOnlySpan<Core.Rendering.VisitorPose> visitors,
+        Core.Rendering.VisitorBox box,
+        float opacity,
+        ReadOnlySpan<Core.Rendering.SculpturePose> sculptures)
     {
         _context.ClearState();
         _canvas ??= new Direct2DCanvas(_device);
@@ -144,6 +150,10 @@ public sealed class OverlayPainter : IDisposable
         try
         {
             _visitors.Draw(visitors, area, opacity, box);
+            if (sculptures.Length > 0)
+            {
+                _visitors.DrawSculptures(sculptures, area, opacity);
+            }
         }
         finally
         {

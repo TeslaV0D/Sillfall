@@ -5,13 +5,17 @@ namespace Sillfall.Core.Tests.Visitors;
 public class VisitorSchedulerTests
 {
     [Fact]
-    public void Catalog_HasEightOwnCharactersInEnumOrder()
+    public void Catalog_HasEightClassicsPlusThreeSnowGuestsInEnumOrder()
     {
-        VisitorCatalog.All.Should().HaveCount(8);
+        VisitorCatalog.Classic.Should().HaveCount(8);
+        VisitorCatalog.SnowGuests.Should().HaveCount(3);
+        VisitorCatalog.All.Should().HaveCount(11);
         VisitorCatalog.All.Select(profile => profile.Kind).Should().Equal(Enum.GetValues<VisitorKind>());
         VisitorCatalog.All.Select(profile => profile.Name).Should().OnlyHaveUniqueItems();
-        VisitorCatalog.All.Should().ContainSingle(profile => profile.Rarity == Rarity.Rare);
-        VisitorCatalog.All.Select(profile => profile.Affinity).Should().OnlyHaveUniqueItems("every weather has its own visitor");
+        VisitorCatalog.Classic.Should().ContainSingle(profile => profile.Rarity == Rarity.Rare);
+        VisitorCatalog.Classic.Select(profile => profile.Affinity).Should().OnlyHaveUniqueItems("every weather has its own classic visitor");
+        VisitorCatalog.IsSnowGuest(VisitorKind.Frostl).Should().BeTrue();
+        VisitorCatalog.IsSnowGuest(VisitorKind.Tuck).Should().BeFalse();
     }
 
     [Fact]

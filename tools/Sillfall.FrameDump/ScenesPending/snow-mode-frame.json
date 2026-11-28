@@ -1,0 +1,11 @@
+{
+  "name": "snow-mode-frame",
+  "seed": 20,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 100, "y": 80, "width": 400, "height": 220 }
+  ],
+  "effects": { "snowFill": 18, "snowFrozen": true, "snowModeFrame": true },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 0.2 ]
+}

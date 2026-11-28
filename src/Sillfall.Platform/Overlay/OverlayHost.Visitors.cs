@@ -21,6 +21,10 @@ public sealed partial class OverlayHost
 
     private const int CollectHotkeyId = 1;
     private const uint CollectHotkeyKey = 0x56; // V
+    private const int SnowModeHotkeyId = 2;
+    private const uint SnowModeHotkeyKey = 0x53; // S
+    private const int EscHotkeyId = 3;
+    private const uint EscHotkeyKey = 0x1B;
 
     /// <summary>Size of the box and its gap to the work area's corner, in device-independent pixels.</summary>
     private const float BoxSize = 84f;
@@ -93,10 +97,20 @@ public sealed partial class OverlayHost
             return null;
         }
 
+        float sack = 0f;
+        for (int i = 0; i < _visitors.Count; i++)
+        {
+            if (_visitors[i].State is not (VisitorState.Leaving or VisitorState.Sulking))
+            {
+                sack = _visitors[i].SackFill;
+                break;
+            }
+        }
+
         VisitorKind? kind = _visitors.CollectOldest();
         if (kind is not null)
         {
-            VisitorCollected?.Invoke(this, new VisitorCollectedEventArgs(kind.Value, _visitors.Mood));
+            VisitorCollected?.Invoke(this, new VisitorCollectedEventArgs(kind.Value, _visitors.Mood, sack));
             SyncHitWindows();
         }
 
@@ -132,7 +146,7 @@ public sealed partial class OverlayHost
         }
 
         int used = 0;
-        if (_options.VisitorsInteractive && _overlays.Count > 0)
+        if (_options.VisitorsInteractive && _overlays.Count > 0 && !_snowPlay.IsInteractive)
         {
             for (int i = 0; i < _visitors.Count && used < _hitWindows.Length; i++)
             {
@@ -320,9 +334,10 @@ public sealed partial class OverlayHost
             }
         }
 
+        float sack = _visitors.SackFillOf(id);
         if (_visitors.Release(id, overBox) is { } collected)
         {
-            VisitorCollected?.Invoke(this, new VisitorCollectedEventArgs(collected, _visitors.Mood));
+            VisitorCollected?.Invoke(this, new VisitorCollectedEventArgs(collected, _visitors.Mood, sack));
         }
         else if (kind is { } dropped)
         {

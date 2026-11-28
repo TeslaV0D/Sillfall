@@ -1,3 +1,5 @@
+using Sillfall.Core.Localization;
+
 namespace Sillfall.Core.Visitors;
 
 /// <summary>The app's own characters (PLAN.md, section 6). Order matters: it is stored in the collection.</summary>
@@ -26,6 +28,15 @@ public enum VisitorKind
 
     /// <summary>Mouse with an umbrella. Comes in any weather.</summary>
     Nim,
+
+    /// <summary>Small winter goblin with a sack. Steals snow. Snow guest only.</summary>
+    Frostl = 8,
+
+    /// <summary>Bear with a bobble hat. Builds igloos and castles. Snow guest only. Display name Bröckel in German.</summary>
+    Brockel = 9,
+
+    /// <summary>Old man with a long beard, lantern and red cap. Builds a snow Santa. December only.</summary>
+    Nordwin = 10,
 }
 
 /// <summary>The weather a visitor likes best: it comes more often then and is worth more.</summary>
@@ -83,13 +94,14 @@ public sealed record VisitorProfile(
     };
 }
 
-/// <summary>The eight visitors (designs: <c>src/Sillfall.Render/Visitors/*.svg</c>, see ASSETS.md).</summary>
+/// <summary>The visitors (designs: <c>src/Sillfall.Render/Visitors/*.svg</c>, see ASSETS.md).</summary>
 public static class VisitorCatalog
 {
     /// <summary>Standard height of a visitor in device-independent pixels.</summary>
     public const float StandardHeight = 40f;
 
-    public static IReadOnlyList<VisitorProfile> All { get; } =
+    /// <summary>The original eight. <see cref="Achievement.FullHouse"/> and the normal scheduler use only these.</summary>
+    public static IReadOnlyList<VisitorProfile> Classic { get; } =
     [
         new(VisitorKind.Pip, "Pip", "A snail who never leaves home without its leaf hat.", WeatherAffinity.Rain, Rarity.Common, 0.9f, 14f),
         new(VisitorKind.Tuck, "Tuck", "A penguin who knits its own scarves.", WeatherAffinity.Snow, Rarity.Uncommon, 1f, 30f),
@@ -101,5 +113,48 @@ public static class VisitorCatalog
         new(VisitorKind.Nim, "Nim", "A mouse with an umbrella for every weather.", WeatherAffinity.Any, Rarity.Common, 0.9f, 38f),
     ];
 
+    /// <summary>Snow guests: they only come through <see cref="SnowGuestPlanner"/>, never the normal scheduler.</summary>
+    public static IReadOnlyList<VisitorProfile> SnowGuests { get; } =
+    [
+        new(VisitorKind.Frostl, "Frostl", "A winter goblin who stuffs snow into a sack.", WeatherAffinity.Snow, Rarity.Common, 0.85f, 28f),
+        new(VisitorKind.Brockel, "Brockel", "A bear in a bobble hat who builds igloos and snow castles.", WeatherAffinity.Snow, Rarity.Uncommon, 1.15f, 21f),
+        new(VisitorKind.Nordwin, "Nordwin", "An old man with a lantern who builds a snow Santa in December.", WeatherAffinity.Snow, Rarity.Rare, 1.1f, 24f),
+    ];
+
+    /// <summary>Classic eight plus the three snow guests, in enum order.</summary>
+    public static IReadOnlyList<VisitorProfile> All { get; } =
+    [
+        .. Classic,
+        .. SnowGuests,
+    ];
+
     public static VisitorProfile Get(VisitorKind kind) => All[(int)kind];
+
+    /// <summary>Localized display name (German “Bröckel”, English “Brockel”).</summary>
+    public static string DisplayName(VisitorKind kind) => kind switch
+    {
+        VisitorKind.Frostl => Texts.Get("Visitor.Name.Frostl"),
+        VisitorKind.Brockel => Texts.Get("Visitor.Name.Brockel"),
+        VisitorKind.Nordwin => Texts.Get("Visitor.Name.Nordwin"),
+        _ => Get(kind).Name,
+    };
+
+    public static bool IsSnowGuest(VisitorKind kind) => kind >= VisitorKind.Frostl;
+
+    /// <summary>How deep a visitor sinks into a pile, as a share of the pile height (estimates).</summary>
+    public static float SinkShare(VisitorKind kind) => kind switch
+    {
+        VisitorKind.Pip => 0.6f,
+        VisitorKind.Nim => 0.5f,
+        VisitorKind.Tuck => 0.3f,
+        VisitorKind.Bristle => 0.45f,
+        VisitorKind.Sol => 0.4f,
+        VisitorKind.Drift => 0.2f,
+        VisitorKind.Sprout => 0.5f,
+        VisitorKind.Lumen => 0f,
+        VisitorKind.Frostl => 0.35f,
+        VisitorKind.Brockel => 0.55f,
+        VisitorKind.Nordwin => 0.4f,
+        _ => 0.4f,
+    };
 }

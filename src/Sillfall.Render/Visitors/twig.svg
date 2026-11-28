@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Twig arm. Own design (ASSETS.md). -->
+  <path d="M12 40 L52 24" fill="none" stroke="#6B4F10" stroke-width="3" stroke-linecap="round"/>
+  <path d="M40 28 L48 18" fill="none" stroke="#6B4F10" stroke-width="2" stroke-linecap="round"/>
+</svg>

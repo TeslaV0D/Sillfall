@@ -15,9 +15,14 @@ public sealed class RenderFrame
     /// <summary>Most visitors drawn at once.</summary>
     public const int MaxVisitors = 4;
 
+    /// <summary>Most sculptures drawn at once (ADR-0020).</summary>
+    public const int MaxSculptures = 6;
+
     private readonly PixelRect[] _occluders = new PixelRect[MaxOccluders];
     private readonly VisitorPose[] _visitors = new VisitorPose[MaxVisitors];
     private int _visitorCount;
+    private readonly SculpturePose[] _sculptures = new SculpturePose[MaxSculptures];
+    private int _sculptureCount;
     private readonly PixelRect[] _cutouts = new PixelRect[MaxOccluders];
     private int _cutoutCount;
     private Sprite[] _sprites;
@@ -70,6 +75,9 @@ public sealed class RenderFrame
     /// <summary>Visitors, drawn on top of all weather (PLAN.md, section 4.7: render order).</summary>
     public ReadOnlySpan<VisitorPose> Visitors => _visitors.AsSpan(0, _visitorCount);
 
+    /// <summary>Snow sculptures, drawn with visitors (ADR-0020).</summary>
+    public ReadOnlySpan<SculpturePose> Sculptures => _sculptures.AsSpan(0, _sculptureCount);
+
     /// <summary>The box for collecting visitors. Default: none.</summary>
     public VisitorBox Box { get; set; }
 
@@ -82,6 +90,7 @@ public sealed class RenderFrame
         _occluderCount = 0;
         _cutoutCount = 0;
         _visitorCount = 0;
+        _sculptureCount = 0;
         Box = default;
         BackdropSprites = 0;
         Surfaces = null;
@@ -95,6 +104,15 @@ public sealed class RenderFrame
         if (_visitorCount < MaxVisitors)
         {
             _visitors[_visitorCount++] = pose;
+        }
+    }
+
+    /// <summary>Adds a sculpture. Beyond <see cref="MaxSculptures"/> they are ignored.</summary>
+    public void AddSculpture(in SculpturePose pose)
+    {
+        if (_sculptureCount < MaxSculptures)
+        {
+            _sculptures[_sculptureCount++] = pose;
         }
     }
 

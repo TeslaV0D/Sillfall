@@ -17,6 +17,9 @@ public class PrivacyInvariantTests
     /// <summary>Win32 ways to read a window title or its text content.</summary>
     private static readonly string[] s_windowTextApis = ["GetWindowText", "WM_GETTEXT"];
 
+    /// <summary>Global mouse/keyboard hooks. Snow mode uses capture windows and hotkeys instead (ADR-0020).</summary>
+    private static readonly string[] s_hookApis = ["SetWindowsHookEx"];
+
     /// <summary>Ways to read pixels of the screen or of other windows.</summary>
     private static readonly string[] s_screenCaptureApis =
     [
@@ -51,6 +54,13 @@ public class PrivacyInvariantTests
     {
         FindUsages(Repo.ProductSourceFiles(), s_windowTextApis)
             .Should().BeEmpty("only window geometry may be read, never titles or contents");
+    }
+
+    [Fact]
+    public void ProductCode_NeverInstallsGlobalHooks()
+    {
+        FindUsages(Repo.ProductSourceFiles(), s_hookApis)
+            .Should().BeEmpty("snow mode uses per-monitor capture windows, never SetWindowsHookEx");
     }
 
     [Fact]

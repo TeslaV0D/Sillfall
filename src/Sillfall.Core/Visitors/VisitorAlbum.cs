@@ -30,6 +30,21 @@ public enum Achievement
 
     /// <summary>Reached 100 points.</summary>
     Hundred,
+
+    /// <summary>Collected all three snow guests.</summary>
+    WinterCrew,
+
+    /// <summary>The user built a snowman.</summary>
+    FirstSnowman,
+
+    /// <summary>The user built five sculptures.</summary>
+    MasterBuilder,
+
+    /// <summary>Hit a visitor with a snowball.</summary>
+    Bullseye,
+
+    /// <summary>Collected Frostl with a sack at least half full.</summary>
+    CaughtRedHanded,
 }
 
 /// <summary>Names and descriptions of the achievements, for the collection page.</summary>
@@ -45,6 +60,11 @@ public static class Achievements
         Achievement.EveryWeather => (Texts.Get("Achievement.EveryWeather"), Texts.Get("Achievement.EveryWeather.Text")),
         Achievement.ThreeInARow => (Texts.Get("Achievement.ThreeInARow"), Texts.Get("Achievement.ThreeInARow.Text")),
         Achievement.Hundred => (Texts.Get("Achievement.Hundred"), Texts.Get("Achievement.Hundred.Text")),
+        Achievement.WinterCrew => (Texts.Get("Achievement.WinterCrew"), Texts.Get("Achievement.WinterCrew.Text")),
+        Achievement.FirstSnowman => (Texts.Get("Achievement.FirstSnowman"), Texts.Get("Achievement.FirstSnowman.Text")),
+        Achievement.MasterBuilder => (Texts.Get("Achievement.MasterBuilder"), Texts.Get("Achievement.MasterBuilder.Text")),
+        Achievement.Bullseye => (Texts.Get("Achievement.Bullseye"), Texts.Get("Achievement.Bullseye.Text")),
+        Achievement.CaughtRedHanded => (Texts.Get("Achievement.CaughtRedHanded"), Texts.Get("Achievement.CaughtRedHanded.Text")),
         _ => (achievement.ToString(), string.Empty),
     };
 }
@@ -98,6 +118,9 @@ public sealed record VisitorAlbum
     /// <summary>Kinds of weather a visitor was collected in, for <see cref="Achievement.EveryWeather"/>.</summary>
     public List<WeatherAffinity> Weathers { get; set; } = [];
 
+    /// <summary>Snow sculptures the user built (for <see cref="Achievement.MasterBuilder"/>).</summary>
+    public int UserSculptures { get; set; }
+
     [JsonIgnore]
     public int TotalCollected => Visitors.Sum(tally => tally.Count);
 
@@ -109,7 +132,11 @@ public sealed record VisitorAlbum
     /// The collection after collecting <paramref name="kind"/> at <paramref name="now"/> in <paramref name="mood"/>, and
     /// what it brought: base points by rarity, doubled in the favourite weather, times the combo factor.
     /// </summary>
-    public (VisitorAlbum Album, CollectReward Reward) Collect(VisitorKind kind, WeatherMood mood, DateTimeOffset now)
+    /// <param name="kind">Who was collected.</param>
+    /// <param name="mood">Weather at collect time (favourite-weather bonus).</param>
+    /// <param name="now">When it was collected (combo window).</param>
+    /// <param name="sackFill">Frostl's sack fill 0..1 at collect time, for <see cref="Achievement.CaughtRedHanded"/>.</param>
+    public (VisitorAlbum Album, CollectReward Reward) Collect(VisitorKind kind, WeatherMood mood, DateTimeOffset now, float sackFill = 0f)
     {
         VisitorProfile profile = VisitorCatalog.Get(kind);
         int combo = LastCollected is { } last && now - last <= ComboWindow && now >= last ? Combo + 1 : 1;
@@ -158,14 +185,47 @@ public sealed record VisitorAlbum
 
         Check(Achievement.FirstGuest, true);
         Check(Achievement.Regular, next.TotalCollected >= 10);
-        Check(Achievement.FullHouse, Enum.GetValues<VisitorKind>().All(k => next.CountOf(k) > 0));
+        Check(Achievement.FullHouse, VisitorCatalog.Classic.All(p => next.CountOf(p.Kind) > 0));
         Check(Achievement.RareFind, profile.Rarity == Rarity.Rare);
         Check(Achievement.InTheirElement, favourite);
         Check(Achievement.EveryWeather, next.Weathers.Count >= 5);
         Check(Achievement.ThreeInARow, combo >= 3);
         Check(Achievement.Hundred, next.Points >= 100);
+        Check(Achievement.WinterCrew, VisitorCatalog.SnowGuests.All(p => next.CountOf(p.Kind) > 0));
+        Check(Achievement.CaughtRedHanded, kind == VisitorKind.Frostl && sackFill >= 0.5f);
 
         return (next, new CollectReward(kind, points, combo, favourite, reached));
+    }
+
+    /// <summary>Unlocks an achievement that is not tied to collecting a visitor (snowman, bullseye, …).</summary>
+    public (VisitorAlbum Album, IReadOnlyList<Achievement> New) Grant(Achievement achievement)
+    {
+        if (Has(achievement))
+        {
+            return (this, []);
+        }
+
+        var next = this with { Achievements = [.. Achievements, achievement] };
+        return (next, [achievement]);
+    }
+
+    /// <summary>Records that the user built a sculpture. <paramref name="userCount"/> is the lifetime total.</summary>
+    public (VisitorAlbum Album, IReadOnlyList<Achievement> New) RecordUserSculpture(int userCount, bool snowman)
+    {
+        var reached = new List<Achievement>();
+        VisitorAlbum next = this with { UserSculptures = Math.Max(UserSculptures, userCount) };
+        void Check(Achievement achievement, bool condition)
+        {
+            if (condition && !next.Achievements.Contains(achievement))
+            {
+                next = next with { Achievements = [.. next.Achievements, achievement] };
+                reached.Add(achievement);
+            }
+        }
+
+        Check(Achievement.FirstSnowman, snowman);
+        Check(Achievement.MasterBuilder, next.UserSculptures >= 5);
+        return (next, reached);
     }
 
     /// <summary>Repairs a hand-edited or damaged file.</summary>

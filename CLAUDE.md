@@ -2,10 +2,10 @@
 
 Sillfall is a native Windows app that renders animated weather on the edges of open windows.
 The full plan is in [PLAN.md](PLAN.md): feature inventory, technical requirements, effect specs,
-and milestones M0–M14 (order is binding).
+and milestones M0–M15 (order is binding).
 
-Status: **M14 (release)**. MSIX for x64 and ARM64, privacy policy, store listing, and winget manifest are in tree
-(ADR-0017). Store certification and the name reservation are in checklist M14. Progress per milestone lives in
+Status: **M15 (snow play)**. Snow guests, sculptures and snow mode (ADR-0020). M14 release artefacts stay in tree
+(ADR-0017): Store certification and the name reservation are in checklist M14. Progress per milestone lives in
 `docs/manual-tests/`.
 
 ## Working rules (from PLAN.md §13)
@@ -58,6 +58,10 @@ Windows: `SettingsWindow`, `FlyoutWindow`, `MainWindow`. Scenes: `Scene`, `Scene
 Weather sync (ADR-0013): `MetNorwayProvider`, `WeatherSync`, `WeatherMapper`, `WeatherBlend`, offline `CityIndex`.
 
 Visitors (ADR-0014): `VisitorSystem`, SVG art under `src/Sillfall.Render/Visitors/`, hit windows in `OverlayHost`.
+
+Snow play (ADR-0020): `ISnowWorld` on `SnowEffect`, `SnowLedger`, `SnowBodySystem` (after snow, before visitors),
+`SnowPlayController`, `SnowGuestPlanner`. Guests Frostl=8, Brockel=9, Nordwin=10 appended to `VisitorKind`.
+`Achievement.FullHouse` uses `VisitorCatalog.Classic`. OverlayHost: Ctrl+Alt+S id 2, Esc id 3, capture windows.
 
 Release (ADR-0017): `tools/ci/package.ps1` builds the MSIX (x64/ARM64), unsigned for the Store and signed with a
 development certificate for sideloading. The `package` job runs on pull requests and tags `v*`. A tag publishes a

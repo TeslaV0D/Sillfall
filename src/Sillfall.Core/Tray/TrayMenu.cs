@@ -17,6 +17,10 @@ namespace Sillfall.Core.Tray;
 /// <param name="Quit">Ends the app.</param>
 /// <param name="CollectVisitor">Collects the visitor that came first (the keyboard alternative), if any.</param>
 /// <param name="VisitorsOnScreen">How many visitors are on screen right now.</param>
+/// <param name="ToggleSnowMode">Turns snow mode on or off (Ctrl+Alt+S).</param>
+/// <param name="SnowModeOn">Whether snow mode is on.</param>
+/// <param name="BuildSnowman">Builds a snowman on the largest pile (keyboard / Narrator path).</param>
+/// <param name="CanBuildSnowman">Whether there is enough snow to build a snowman.</param>
 public sealed record TrayCommands(
     Action Open,
     Action<float> SetRain,
@@ -29,7 +33,11 @@ public sealed record TrayCommands(
     Action<bool> SetPaused,
     Action Quit,
     Action? CollectVisitor = null,
-    int VisitorsOnScreen = 0);
+    int VisitorsOnScreen = 0,
+    Action? ToggleSnowMode = null,
+    bool SnowModeOn = false,
+    Action? BuildSnowman = null,
+    bool CanBuildSnowman = false);
 
 /// <summary>
 /// The minimal tray menu of the MVP (PLAN.md, section 12: MVP cut): open the window, every effect in
@@ -63,12 +71,37 @@ public static class TrayMenu
             EffectMenu(Texts.Get("Tray.Sun"), options.Sun.ClampedIntensity, commands.SetSun, paused),
             EffectMenu(Texts.Get("Tray.Grass"), options.Grass.ClampedIntensity, commands.SetGrass, paused),
             new TrayMenuItem { Text = Texts.Get("Tray.Sound"), IsChecked = soundOn, Invoke = () => commands.SetSound(!soundOn) },
+            .. SnowPlayItems(commands, paused),
             .. VisitorItems(commands),
             TrayMenuItem.Separator,
             new TrayMenuItem { Text = Texts.Get("Tray.Pause"), IsChecked = paused, Invoke = () => commands.SetPaused(!paused) },
             TrayMenuItem.Separator,
             new TrayMenuItem { Text = Texts.Get("Tray.Quit"), Invoke = commands.Quit },
         ];
+    }
+
+    private static IEnumerable<TrayMenuItem> SnowPlayItems(TrayCommands commands, bool paused)
+    {
+        if (commands.ToggleSnowMode is { } toggle)
+        {
+            yield return new TrayMenuItem
+            {
+                Text = Texts.Get("Tray.SnowMode"),
+                IsChecked = commands.SnowModeOn,
+                IsEnabled = !paused,
+                Invoke = toggle,
+            };
+        }
+
+        if (commands.BuildSnowman is { } build)
+        {
+            yield return new TrayMenuItem
+            {
+                Text = Texts.Get("Tray.BuildSnowman"),
+                IsEnabled = !paused && commands.CanBuildSnowman,
+                Invoke = build,
+            };
+        }
     }
 
     /// <summary>"Collect visitor", only while one is on screen: the keyboard and Narrator way to collect (PLAN.md, section 6).</summary>

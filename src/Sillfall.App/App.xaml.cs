@@ -260,7 +260,11 @@ public partial class App : Application
                     SetPaused: paused => Controller.Update(s => s with { Enabled = !paused }),
                     Quit: Quit,
                     CollectVisitor: () => Controller.CollectVisitor(),
-                    VisitorsOnScreen: Controller.VisitorsOnScreen)),
+                    VisitorsOnScreen: Controller.VisitorsOnScreen,
+                    ToggleSnowMode: () => Controller.ToggleSnowMode(),
+                    SnowModeOn: window.SnowModeOn,
+                    BuildSnowman: () => Controller.BuildSnowman(),
+                    CanBuildSnowman: window.Options.Snow.ClampedIntensity > 0f || window.Options.SnowStays)),
                 ToggleFlyout);
             if (!tray.Show())
             {

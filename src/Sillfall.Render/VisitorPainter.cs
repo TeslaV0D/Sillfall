@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using Sillfall.Core.Geometry;
 using Sillfall.Core.Rendering;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Core.Visitors;
 using Vortice.Direct2D1;
 using Vortice.Mathematics;
@@ -20,7 +21,9 @@ public sealed class VisitorPainter : IDisposable
     private readonly IWICImagingFactory _wic;
     private readonly Dictionary<(VisitorKind Kind, Part Part), ID2D1SvgDocument?> _parts = [];
     private readonly Dictionary<VisitorProp, ID2D1SvgDocument> _props = [];
+    private readonly Dictionary<string, ID2D1SvgDocument> _decor = [];
     private ID2D1SvgDocument? _box;
+    private ID2D1SvgDocument? _sack;
 
     public VisitorPainter(ID2D1DeviceContext context)
     {
@@ -72,6 +75,12 @@ public sealed class VisitorPainter : IDisposable
             document.Dispose();
         }
 
+        foreach (ID2D1SvgDocument document in _decor.Values)
+        {
+            document.Dispose();
+        }
+
+        _sack?.Dispose();
         _box?.Dispose();
         _wic.Dispose();
         _context.Dispose();
@@ -144,6 +153,7 @@ public sealed class VisitorPainter : IDisposable
         }
 
         DrawProp(art, in pose, body);
+        DrawSack(art, in pose, body);
 
         if (layered)
         {
@@ -216,6 +226,102 @@ public sealed class VisitorPainter : IDisposable
         ID2D1SvgDocument document = PropDocument(pose.Prop);
         _context.Transform = transform;
         _context.DrawSvgDocument(document);
+    }
+
+    /// <summary>Frostl's sack grows with fill: scale = 0.6 + 0.6 · sqrt(fill) (ADR-0020).</summary>
+    private void DrawSack(VisitorArt art, in VisitorPose pose, Matrix3x2 body)
+    {
+        if (pose.Kind != VisitorKind.Frostl)
+        {
+            return;
+        }
+
+        float fill = Math.Clamp(pose.SackFill, 0f, 1f);
+        float size = 0.6f + (0.6f * MathF.Sqrt(Math.Max(fill, 0.08f)));
+        Matrix3x2 transform = Matrix3x2.CreateTranslation(-32f, -32f)
+            * Matrix3x2.CreateScale(size)
+            * Matrix3x2.CreateTranslation(art.Side)
+            * body;
+        _context.Transform = transform;
+        _context.DrawSvgDocument(SackDocument());
+    }
+
+    /// <summary>Carrot, hat and other sculpture decor, drawn on top of the snow sprites.</summary>
+    public void DrawSculptures(ReadOnlySpan<SculpturePose> sculptures, PixelRect area, float opacity)
+    {
+        Matrix3x2 previous = _context.Transform;
+        foreach (SculpturePose pose in sculptures)
+        {
+            float alpha = Math.Clamp(pose.Alpha * opacity, 0f, 1f);
+            if (alpha <= 0.004f)
+            {
+                continue;
+            }
+
+            var feet = new Vector2(pose.X - area.Left, pose.Y - area.Top);
+            float unit = Math.Max(pose.Radius0, pose.Height) / VisitorArt.Size;
+            if (unit <= 0f)
+            {
+                unit = 0.4f;
+            }
+
+            Matrix3x2 Place(Vector2 hold) =>
+                Matrix3x2.CreateTranslation(-32f, -32f)
+                * Matrix3x2.CreateScale(unit)
+                * Matrix3x2.CreateRotation(pose.Tilt)
+                * Matrix3x2.CreateTranslation(feet.X + hold.X, feet.Y + hold.Y);
+
+            if (pose.Kind == SculptureKind.Effigy)
+            {
+                VisitorArt art = VisitorArt.Get(pose.EffigyOf);
+                Matrix3x2 body = Matrix3x2.CreateTranslation(-VisitorArt.Size / 2f, -art.Ground)
+                    * Matrix3x2.CreateScale(unit, unit)
+                    * Matrix3x2.CreateRotation(pose.Tilt)
+                    * Matrix3x2.CreateTranslation(feet);
+                DrawPart(art, Part.Body, body);
+                DrawEyes(art, 0f, body);
+                continue;
+            }
+
+            if (!pose.HasDecor)
+            {
+                continue;
+            }
+
+            float headY = pose.Kind is SculptureKind.Snowman or SculptureKind.MiniSnowman or SculptureKind.SnowSanta
+                ? -(pose.Radius0 + pose.Radius1 + (pose.Radius2 * 0.4f))
+                : -pose.Height * 0.7f;
+            if (pose.HasCarrot)
+            {
+                _context.Transform = Place(new Vector2(0f, headY));
+                _context.DrawSvgDocument(Decor("carrot"));
+            }
+
+            if (pose.HasHat)
+            {
+                _context.Transform = Place(new Vector2(0f, headY - (12f * unit)));
+                _context.DrawSvgDocument(Decor("santa-hat"));
+            }
+        }
+
+        _context.Transform = previous;
+    }
+
+    private ID2D1SvgDocument SackDocument()
+    {
+        _sack ??= Create(VisitorArt.LoadSvg("sack"));
+        return _sack;
+    }
+
+    private ID2D1SvgDocument Decor(string name)
+    {
+        if (!_decor.TryGetValue(name, out ID2D1SvgDocument? document))
+        {
+            document = Create(VisitorArt.LoadSvg(name));
+            _decor[name] = document;
+        }
+
+        return document;
     }
 
     private void DrawPart(VisitorArt art, Part part, Matrix3x2 transform)

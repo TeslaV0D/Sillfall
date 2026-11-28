@@ -11,22 +11,32 @@
   <data name="About.PrivacyPolicy" xml:space="preserve"><value>Privacy policy</value></data>
   <data name="About.PrivacyText" xml:space="preserve"><value>The app reads only where windows are and how big they are, never their titles or contents. It does not record the screen. App rules use the app's file name, on this PC only. Nothing is collected. Only when you switch the weather sync on, a location rounded to about 11 km is sent to the weather service, and nothing else.</value></data>
   <data name="About.Tagline" xml:space="preserve"><value>Animated weather on top of your open windows.</value></data>
+  <data name="Achievement.Bullseye" xml:space="preserve"><value>Bullseye</value></data>
+  <data name="Achievement.Bullseye.Text" xml:space="preserve"><value>Hit a visitor with a snowball.</value></data>
+  <data name="Achievement.CaughtRedHanded" xml:space="preserve"><value>Caught red-handed</value></data>
+  <data name="Achievement.CaughtRedHanded.Text" xml:space="preserve"><value>Collect Frostl with a sack at least half full.</value></data>
   <data name="Achievement.EveryWeather" xml:space="preserve"><value>Every weather</value></data>
   <data name="Achievement.EveryWeather.Text" xml:space="preserve"><value>Collect visitors in rain, snow, falling leaves, fog and sunshine.</value></data>
   <data name="Achievement.FirstGuest" xml:space="preserve"><value>First guest</value></data>
   <data name="Achievement.FirstGuest.Text" xml:space="preserve"><value>Collect your first visitor.</value></data>
+  <data name="Achievement.FirstSnowman" xml:space="preserve"><value>First snowman</value></data>
+  <data name="Achievement.FirstSnowman.Text" xml:space="preserve"><value>Build a snowman yourself.</value></data>
   <data name="Achievement.FullHouse" xml:space="preserve"><value>Full house</value></data>
   <data name="Achievement.FullHouse.Text" xml:space="preserve"><value>Collect all eight visitors.</value></data>
   <data name="Achievement.Hundred" xml:space="preserve"><value>A hundred points</value></data>
   <data name="Achievement.Hundred.Text" xml:space="preserve"><value>Reach 100 points.</value></data>
   <data name="Achievement.InTheirElement" xml:space="preserve"><value>In their element</value></data>
   <data name="Achievement.InTheirElement.Text" xml:space="preserve"><value>Collect a visitor in its favourite weather.</value></data>
+  <data name="Achievement.MasterBuilder" xml:space="preserve"><value>Master builder</value></data>
+  <data name="Achievement.MasterBuilder.Text" xml:space="preserve"><value>Build five snow sculptures.</value></data>
   <data name="Achievement.RareFind" xml:space="preserve"><value>Rare find</value></data>
   <data name="Achievement.RareFind.Text" xml:space="preserve"><value>Collect Lumen, the rarest visitor.</value></data>
   <data name="Achievement.Regular" xml:space="preserve"><value>Regulars</value></data>
   <data name="Achievement.Regular.Text" xml:space="preserve"><value>Collect ten visitors.</value></data>
   <data name="Achievement.ThreeInARow" xml:space="preserve"><value>Three in a row</value></data>
   <data name="Achievement.ThreeInARow.Text" xml:space="preserve"><value>Collect three visitors, each within a minute of the one before.</value></data>
+  <data name="Achievement.WinterCrew" xml:space="preserve"><value>Winter crew</value></data>
+  <data name="Achievement.WinterCrew.Text" xml:space="preserve"><value>Collect Frostl, Brockel and Nordwin.</value></data>
   <data name="Advanced.Autostart" xml:space="preserve"><value>Start with Windows</value></data>
   <data name="Advanced.Capture" xml:space="preserve"><value>Hide the weather from screenshots and screen sharing</value></data>
   <data name="Advanced.Diagnostics" xml:space="preserve"><value>Open the diagnostics window</value></data>
@@ -164,6 +174,16 @@ Frame rate limit: {1}. {2}</value></data>
   <data name="Scene.Error.Unreadable" xml:space="preserve"><value>The scene cannot be read: {0}</value></data>
   <data name="Scene.LinkFailed" xml:space="preserve"><value>The template link could not be opened</value></data>
   <data name="Settings.WindowTitle" xml:space="preserve"><value>{0} settings</value></data>
+  <data name="SnowPlay.BlockedPaused" xml:space="preserve"><value>Snow mode cannot start while the overlay is paused.</value></data>
+  <data name="SnowPlay.BlockedSnow" xml:space="preserve"><value>Snow mode needs snow to be on.</value></data>
+  <data name="SnowPlay.Full" xml:space="preserve"><value>There is no room for another snow sculpture.</value></data>
+  <data name="SnowPlay.Hotkey" xml:space="preserve"><value>Snow-mode hotkey (Ctrl+Alt+S)</value></data>
+  <data name="SnowPlay.HotkeyHint" xml:space="preserve"><value>Ctrl+Alt+S, ends after 1 minute of rest. Esc also stops it.</value></data>
+  <data name="SnowPlay.HotkeyTaken" xml:space="preserve"><value>Ctrl+Alt+S is already used by another program. Use the tray menu to start snow mode.</value></data>
+  <data name="SnowPlay.NotEnoughSnow" xml:space="preserve"><value>Not enough snow to build a snowman.</value></data>
+  <data name="SnowPlay.OnNotification" xml:space="preserve"><value>Snow mode on</value></data>
+  <data name="SnowPlay.OnNotificationBody" xml:space="preserve"><value>Esc or Ctrl+Alt+S to stop. Ends after 1 minute of rest.</value></data>
+  <data name="SnowPlay.Title" xml:space="preserve"><value>Snow mode</value></data>
   <data name="Sound.Enable" xml:space="preserve"><value>Sound</value></data>
   <data name="Sound.Note" xml:space="preserve"><value>The rain sound and the visitors' sounds are made on the fly, without recordings.</value></data>
   <data name="Sound.Rain" xml:space="preserve"><value>Rain (%)</value></data>
@@ -217,6 +237,7 @@ Frame rate limit: {1}. {2}</value></data>
   <data name="Templates.Save" xml:space="preserve"><value>Save</value></data>
   <data name="Templates.SaveCurrent" xml:space="preserve"><value>Save the current weather</value></data>
   <data name="Templates.Yours" xml:space="preserve"><value>Your templates</value></data>
+  <data name="Tray.BuildSnowman" xml:space="preserve"><value>Build a snowman</value></data>
   <data name="Tray.CollectMany" xml:space="preserve"><value>Collect a visitor ({0} here, Ctrl+Alt+V)</value></data>
   <data name="Tray.CollectOne" xml:space="preserve"><value>Collect the visitor (Ctrl+Alt+V)</value></data>
   <data name="Tray.Fog" xml:space="preserve"><value>Fog</value></data>
@@ -227,6 +248,7 @@ Frame rate limit: {1}. {2}</value></data>
   <data name="Tray.Quit" xml:space="preserve"><value>Quit</value></data>
   <data name="Tray.Rain" xml:space="preserve"><value>Rain</value></data>
   <data name="Tray.Snow" xml:space="preserve"><value>Snow</value></data>
+  <data name="Tray.SnowMode" xml:space="preserve"><value>Snow mode (Ctrl+Alt+S)</value></data>
   <data name="Tray.Sound" xml:space="preserve"><value>Sound</value></data>
   <data name="Tray.Step.Heavy" xml:space="preserve"><value>Heavy</value></data>
   <data name="Tray.Step.Light" xml:space="preserve"><value>Light</value></data>
@@ -243,9 +265,15 @@ Frame rate limit: {1}. {2}</value></data>
   <data name="Tray.TooltipSnow" xml:space="preserve"><value>snow {0}</value></data>
   <data name="Tray.TooltipSun" xml:space="preserve"><value>sun {0}</value></data>
   <data name="Visitor.Bristle" xml:space="preserve"><value>A hedgehog who collects autumn leaves.</value></data>
+  <data name="Visitor.Brockel" xml:space="preserve"><value>A bear in a bobble hat who builds igloos and snow castles.</value></data>
   <data name="Visitor.Drift" xml:space="preserve"><value>A little cloud that goes where the wind goes.</value></data>
+  <data name="Visitor.Frostl" xml:space="preserve"><value>A winter goblin who stuffs snow into a sack.</value></data>
   <data name="Visitor.Lumen" xml:space="preserve"><value>A firefly who lights the way through the fog.</value></data>
+  <data name="Visitor.Name.Brockel" xml:space="preserve"><value>Brockel</value></data>
+  <data name="Visitor.Name.Frostl" xml:space="preserve"><value>Frostl</value></data>
+  <data name="Visitor.Name.Nordwin" xml:space="preserve"><value>Nordwin</value></data>
   <data name="Visitor.Nim" xml:space="preserve"><value>A mouse with an umbrella for every weather.</value></data>
+  <data name="Visitor.Nordwin" xml:space="preserve"><value>An old man with a lantern who builds a snow Santa in December.</value></data>
   <data name="Visitor.Pip" xml:space="preserve"><value>A snail who never leaves home without its leaf hat.</value></data>
   <data name="Visitor.Sol" xml:space="preserve"><value>A cat who is always ready for the sun.</value></data>
   <data name="Visitor.Sprout" xml:space="preserve"><value>A plant pot that went for a walk.</value></data>
@@ -283,6 +311,7 @@ Frame rate limit: {1}. {2}</value></data>
   <data name="Visitors.Shortcut" xml:space="preserve"><value>Press {0} or use the tray menu to collect a visitor without the mouse.</value></data>
   <data name="Visitors.ShortcutKeys" xml:space="preserve"><value>Ctrl+Alt+V</value></data>
   <data name="Visitors.ShortcutTaken" xml:space="preserve"><value>{0} is taken by another program; the tray menu collects visitors without the mouse.</value></data>
+  <data name="Visitors.SnowGuests" xml:space="preserve"><value>Snow guests (Frostl, Brockel, Nordwin)</value></data>
   <data name="Visitors.Summary" xml:space="preserve"><value>{0} collected, {1} points, best combo {2}. Rarer visitors are worth more, and twice as much in their favourite weather.</value></data>
   <data name="Visitors.Visiting" xml:space="preserve"><value>{0} is visiting</value></data>
   <data name="Visitors.VisitingTooltip" xml:space="preserve"><value>{0}: {1} is visiting. {2}</value></data>

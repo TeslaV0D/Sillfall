@@ -74,11 +74,11 @@ public sealed class VisitorScheduler
     /// </summary>
     public VisitorKind Choose(WeatherMood mood)
     {
-        Span<float> weights = stackalloc float[VisitorCatalog.All.Count];
+        Span<float> weights = stackalloc float[VisitorCatalog.Classic.Count];
         float total = 0f;
         for (int i = 0; i < weights.Length; i++)
         {
-            VisitorProfile profile = VisitorCatalog.All[i];
+            VisitorProfile profile = VisitorCatalog.Classic[i];
             float weather = profile.Affinity == WeatherAffinity.Any ? 0.5f : mood.Of(profile.Affinity);
             weights[i] = profile.BaseWeight * (1f + (3f * Math.Clamp(weather, 0f, 1f)));
             total += weights[i];

@@ -73,6 +73,15 @@ Eyes, feet, and expressions are named parts or derived in code (`VisitorArt`).
 | `src/Sillfall.Render/Visitors/lantern.svg` | Prop lantern, hand-drawn SVG | MIT (project license) | Sillfall project |
 | `src/Sillfall.Render/Visitors/leaf.svg` | Prop leaf, hand-drawn SVG | MIT (project license) | Sillfall project |
 | `src/Sillfall.Render/Visitors/box.svg` | Collection box, hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/frostl.svg` | Snow guest Frostl (winter goblin), hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/brockel.svg` | Snow guest Brockel / Bröckel (bear), hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/nordwin.svg` | Snow guest Nordwin (folklore figure, not a brand mascot), hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/sack.svg` | Frostl's sack, hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/carrot.svg` | Snowman carrot, hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/coal.svg` | Coal lump, hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/twig.svg` | Twig arm, hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/santa-hat.svg` | Generic red winter cap (not a brand hat), hand-drawn SVG | MIT (project license) | Sillfall project |
+| `src/Sillfall.Render/Visitors/santa-beard.svg` | Generic white beard, hand-drawn SVG | MIT (project license) | Sillfall project |
 
 ## Data
 

@@ -1,0 +1,11 @@
+{
+  "name": "effigy",
+  "seed": 19,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 140, "y": 100, "width": 360, "height": 200 }
+  ],
+  "effects": { "snowFill": 24, "snowFrozen": true, "sculpture": "Effigy" },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 0.4 ]
+}

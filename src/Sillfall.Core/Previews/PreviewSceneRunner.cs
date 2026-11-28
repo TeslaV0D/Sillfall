@@ -4,7 +4,9 @@ using Sillfall.Core.Displays;
 using Sillfall.Core.Effects;
 using Sillfall.Core.Geometry;
 using Sillfall.Core.Rendering;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Core.Surfaces;
+using Sillfall.Core.Visitors;
 
 namespace Sillfall.Core.Previews;
 
@@ -76,11 +78,19 @@ public static class PreviewSceneRunner
             Frozen = scene.Effects.SnowFrozen,
         };
         engine.Add(snow);
+        var bodies = new SnowBodySystem(scene.Seed) { SnowWorld = snow };
+        engine.Add(bodies);
         var leaves = new Effects.Leaves.LeafEffect(seed: scene.Seed)
         {
             Settings = new EffectSettings { Intensity = scene.Effects.Leaves },
         };
         engine.Add(leaves);
+        VisitorSystem? visitors = null;
+        if (!string.IsNullOrEmpty(scene.Effects.SnowGuest))
+        {
+            visitors = new VisitorSystem(scene.Seed) { SnowWorld = snow, Bodies = bodies };
+            engine.Add(visitors);
+        }
         engine.Context.Wind.Base = new Vector2(scene.Wind.X, scene.Wind.Y);
         engine.Context.Wind.Gustiness = scene.Wind.Gustiness;
         engine.SetMonitors([MonitorOf(scene)]);
@@ -102,6 +112,49 @@ public static class PreviewSceneRunner
         if (scene.Effects.LeavesScatter > 0f)
         {
             leaves.Scatter(engine.Context, scene.Effects.LeavesScatter);
+        }
+
+        if (scene.Effects.BuildSnowman)
+        {
+            bodies.BuildSnowmanOnLargestPile(engine.Context, out _);
+        }
+
+        if (scene.Effects.SnowModeFrame)
+        {
+            bodies.SnowModeActive = true;
+            bodies.SnowModeFrame = 1f;
+        }
+
+        if (!string.IsNullOrEmpty(scene.Effects.Sculpture)
+            && Enum.TryParse(scene.Effects.Sculpture, ignoreCase: true, out SculptureKind sculpture)
+            && engine.Context.Surfaces.Segments.Length > 0)
+        {
+            SurfaceSegment site = engine.Context.Surfaces.Segments[0];
+            foreach (SurfaceSegment segment in engine.Context.Surfaces.Segments)
+            {
+                if (segment.IsHorizontal)
+                {
+                    site = segment;
+                    break;
+                }
+            }
+
+            float local = site.Length * 0.5f;
+            bodies.BuildGuestSculpture(sculpture, site.Key, local, site.Origin + local, site.Position, 5000f, VisitorKind.Tuck);
+        }
+
+        if (visitors is not null
+            && Enum.TryParse(scene.Effects.SnowGuest, ignoreCase: true, out VisitorKind guest))
+        {
+            VisitorTask task = guest switch
+            {
+                VisitorKind.Frostl => VisitorTask.Steal,
+                VisitorKind.Brockel => VisitorTask.BuildIgloo,
+                VisitorKind.Nordwin => VisitorTask.BuildSnowSanta,
+                VisitorKind.Tuck => VisitorTask.BuildSnowman,
+                _ => VisitorTask.None,
+            };
+            visitors.Spawn(guest, engine.Context, task);
         }
 
         // The cursor rests far away until an event moves it; its velocity comes from the positions, frame by frame.

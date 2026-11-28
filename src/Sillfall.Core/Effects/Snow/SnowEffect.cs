@@ -18,7 +18,7 @@ namespace Sillfall.Core.Effects.Snow;
 /// wherever they land. When it stops snowing (or rains), the snow melts. Struct-of-arrays with fixed
 /// capacities: no allocation per frame, except a field the first time a surface gets snow.
 /// </summary>
-public sealed class SnowEffect : IEffectSystem
+public sealed class SnowEffect : IEffectSystem, ISnowWorld
 {
     public const int MaxFlakes = 8_000;
 
@@ -200,6 +200,8 @@ public sealed class SnowEffect : IEffectSystem
     private Pcg32 _random;
     private float _spawnDebt;
     private float _scale = 1f;
+    private SnowLedger _ledger;
+    private SimulationContext? _world;
 
     // Falling flakes.
     private readonly float[] _flakeX = new float[MaxFlakes];
@@ -360,7 +362,30 @@ public sealed class SnowEffect : IEffectSystem
     }
 
     /// <summary>Snow volume that left the screen or timed out as spindrift, in square pixels. For mass-balance tests.</summary>
-    public float BlownAwayVolume { get; private set; }
+    public float BlownAwayVolume => _ledger.BlownAwayVolume;
+
+    /// <summary>The mass books (ADR-0020). Written by this effect, snow play and visitors.</summary>
+    public ref SnowLedger Ledger => ref _ledger;
+
+    /// <summary>
+    /// Pause pile brushing while snow mode is on, otherwise rolling would erase the pile. The flake wake stays.
+    /// </summary>
+    public bool BrushPaused { get; set; }
+
+    /// <summary>Volume on every field (lying + sheds + captured), in square pixels.</summary>
+    public float LyingVolume
+    {
+        get
+        {
+            float sum = 0f;
+            foreach (SnowField pile in _fields.Values)
+            {
+                sum += pile.Volume + pile.LeftShed + pile.RightShed + pile.CapturedVolume;
+            }
+
+            return sum;
+        }
+    }
 
     /// <summary>Mean horizontal flake velocity in px/s. For inertia / gust tests.</summary>
     public float MeanFlakeVelocityX
@@ -424,6 +449,109 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Snow on the floor of a monitor (index into the monitor list).</summary>
     public SnowField? FloorOf(int monitorIndex) => _fields.GetValueOrDefault(new SurfaceKey(monitorIndex, SurfaceEdge.Floor));
 
+    /// <inheritdoc />
+    public SnowField? FieldOf(SurfaceKey key) => _fields.GetValueOrDefault(key);
+
+    /// <inheritdoc />
+    public float SurfaceHeightAt(SurfaceKey key, float localX)
+    {
+        if (!_fields.TryGetValue(key, out SnowField? field) || field.Count == 0)
+        {
+            return 0f;
+        }
+
+        return field.DisplayHeight(field.BinAt(localX));
+    }
+
+    /// <inheritdoc />
+    public float Take(SurfaceKey key, float localX, float radius, float maxDepth)
+    {
+        if (!_fields.TryGetValue(key, out SnowField? field))
+        {
+            return 0f;
+        }
+
+        return field.Take(localX, radius, maxDepth);
+    }
+
+    /// <inheritdoc />
+    public void Deposit(SurfaceKey key, float localX, float volume, float spread)
+    {
+        if (volume <= 0f || !_fields.TryGetValue(key, out SnowField? field))
+        {
+            return;
+        }
+
+        if (spread > 0f)
+        {
+            field.AddSpread(localX, volume);
+        }
+        else
+        {
+            field.Add(localX, volume);
+        }
+    }
+
+    /// <inheritdoc />
+    public int SpawnClumps(Vector2 at, Vector2 velocity, float volume, long homeWindow)
+    {
+        if (volume <= 0f)
+        {
+            return 0;
+        }
+
+        float piece = ClumpVolume * _scale * _scale;
+        float remaining = volume;
+        int spawned = 0;
+        float floor = at.Y;
+        while (remaining > 1e-6f && _clumps < MaxClumps)
+        {
+            float take = MathF.Min(piece, remaining);
+            if (!SpawnClump(at.X, at.Y, take, velocity, floor, homeWindow))
+            {
+                break;
+            }
+
+            remaining -= take;
+            spawned++;
+        }
+
+        if (remaining > 1e-6f)
+        {
+            DepositBelow(at, remaining);
+        }
+
+        return spawned;
+    }
+
+    /// <inheritdoc />
+    public void SetFootprint(SurfaceKey key, int bodyId, float localLeft, float localRight)
+    {
+        if (_fields.TryGetValue(key, out SnowField? field))
+        {
+            field.SetFootprint(bodyId, localLeft, localRight);
+        }
+    }
+
+    /// <inheritdoc />
+    public void ClearFootprint(SurfaceKey key, int bodyId)
+    {
+        if (_fields.TryGetValue(key, out SnowField? field))
+        {
+            field.ClearFootprint(bodyId);
+        }
+    }
+
+    /// <inheritdoc />
+    public void ForEachField(FieldVisitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        foreach (KeyValuePair<SurfaceKey, SnowField> entry in _fields)
+        {
+            visit(entry.Key, entry.Value);
+        }
+    }
+
     /// <summary>
     /// Covers every visible window top edge and floor with <paramref name="height"/> pixels of snow (at 100 %),
     /// sloped at the angle of repose. For previews and the sandbox.
@@ -432,7 +560,9 @@ public sealed class SnowEffect : IEffectSystem
     {
         ArgumentNullException.ThrowIfNull(context);
         _scale = context.PixelScale;
+        _world = context;
         _brushVolumeDebt = 0f;
+        float before = LyingVolume;
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
             if (segment.IsHorizontal && FieldFor(segment, context) is { } field)
@@ -440,12 +570,15 @@ public sealed class SnowEffect : IEffectSystem
                 field.Fill(height * _scale);
             }
         }
+
+        _ledger.AddedVolume += MathF.Max(0f, LyingVolume - before);
     }
 
     public void Simulate(float dt, SimulationContext context)
     {
         float intensity = Settings.ClampedIntensity;
         _scale = context.PixelScale;
+        _world = context;
         _powderSpawnedThisStep = 0;
         Spawn(dt, intensity, context);
         float rawPower = CursorPower(context);
@@ -462,7 +595,7 @@ public sealed class SnowEffect : IEffectSystem
         }
         float cursorPower = _brushPower;
         ApplyCursorWake(dt, context, cursorPower);
-        if (cursorPower > 0f || _liftCount > 0 || _brushVolumeDebt > 0f)
+        if (!BrushPaused && (cursorPower > 0f || _liftCount > 0 || _brushVolumeDebt > 0f))
         {
             if (cursorPower > 0f)
             {
@@ -514,6 +647,7 @@ public sealed class SnowEffect : IEffectSystem
     {
         ArgumentNullException.ThrowIfNull(context);
         _scale = context.PixelScale;
+        _world = context;
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
             if (segment.IsHorizontal)
@@ -1016,7 +1150,9 @@ public sealed class SnowEffect : IEffectSystem
                     float exposure = field.Exposures[bin];
                     if (exposure >= 1f || _random.NextFloat() < exposure)
                     {
-                        field.AddSpread(localX, VolumePerFlake * (0.6f + (0.8f * z)) * _scale * _scale);
+                        float added = VolumePerFlake * (0.6f + (0.8f * z)) * _scale * _scale;
+                        field.AddSpread(localX, added);
+                        _ledger.AddedVolume += added;
                     }
                 }
 
@@ -1107,7 +1243,7 @@ public sealed class SnowEffect : IEffectSystem
             _clumpY[i] = nextY;
             if (nextY > bottom)
             {
-                BlownAwayVolume += _clumpVolume[i];
+                _ledger.BlownAwayVolume += _clumpVolume[i];
                 RemoveClump(i);
                 continue;
             }
@@ -1151,12 +1287,12 @@ public sealed class SnowEffect : IEffectSystem
             float clump = ClumpVolume * _scale * _scale;
             if (melting)
             {
-                field.Melt(dt, rate, MeltLinear * _scale);
+                _ledger.MeltedVolume += field.Melt(dt, rate, MeltLinear * _scale);
 
                 // Once only a trace is left, it is gone: no remainder keeps the render loop alive.
                 if (field.Peak < GoneHeight * _scale && field.LeftShed < clump && field.RightShed < clump)
                 {
-                    field.TakeAll();
+                    _ledger.MeltedVolume += field.TakeAll();
                     continue;
                 }
             }
@@ -1164,7 +1300,7 @@ public sealed class SnowEffect : IEffectSystem
             // The floor's ends are monitor edges: snow pushed over them leaves the desktop.
             if (isFloor)
             {
-                BlownAwayVolume += field.LeftShed + field.RightShed;
+                _ledger.BlownAwayVolume += field.LeftShed + field.RightShed;
                 field.LeftShed = 0f;
                 field.RightShed = 0f;
                 continue;
@@ -1514,6 +1650,56 @@ public sealed class SnowEffect : IEffectSystem
     }
 
     private float ClumpRadius(float volume) => MathF.Max(1.2f * _scale, MathF.Sqrt(volume / MathF.PI));
+
+    /// <summary>
+    /// When the clump pool is full, leftover volume from a burst is deposited on the nearest field below
+    /// <paramref name="at"/>, never into thin air (ADR-0020).
+    /// </summary>
+    private void DepositBelow(Vector2 at, float volume)
+    {
+        if (volume <= 0f)
+        {
+            return;
+        }
+
+        if (_world is { } context && context.SurfaceIndex.TryFindLanding(at.X, at.Y - 1f, at.Y + 4000f, out SurfaceHit hit))
+        {
+            SurfaceSegment segment = context.Surfaces.Segments[hit.Segment];
+            if (FieldFor(segment, context) is { } field)
+            {
+                field.AddSpread(at.X - segment.Origin, volume);
+                return;
+            }
+        }
+
+        // No landing: the nearest lying field, else book as blown away.
+        SnowField? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (KeyValuePair<SurfaceKey, SnowField> entry in _fields)
+        {
+            if (entry.Value.IsBare)
+            {
+                continue;
+            }
+
+            float mid = entry.Value.Width * 0.5f;
+            float distance = MathF.Abs(mid - at.X);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = entry.Value;
+            }
+        }
+
+        if (best is not null)
+        {
+            best.AddSpread(Math.Clamp(at.X, 0f, best.Width), volume);
+        }
+        else
+        {
+            _ledger.BlownAwayVolume += volume;
+        }
+    }
 
     private bool SpawnClump(float x, float y, float volume, Vector2 velocity, float floor, long home)
     {
@@ -2144,7 +2330,7 @@ public sealed class SnowEffect : IEffectSystem
                     }
                     else
                     {
-                        BlownAwayVolume += volume;
+                        _ledger.BlownAwayVolume += volume;
                     }
                 }
 
@@ -2155,7 +2341,7 @@ public sealed class SnowEffect : IEffectSystem
             if (_powderLife[i] <= 0f)
             {
                 // Decorations fade; spindrift safety net books remaining volume as blown away.
-                BlownAwayVolume += volume;
+                _ledger.BlownAwayVolume += volume;
                 RemovePowder(i);
                 continue;
             }
@@ -2164,7 +2350,7 @@ public sealed class SnowEffect : IEffectSystem
             _powderY[i] = nextY;
             if (nextY > bottom || nextX < leftBound || nextX > rightBound)
             {
-                BlownAwayVolume += volume;
+                _ledger.BlownAwayVolume += volume;
                 RemovePowder(i);
                 continue;
             }

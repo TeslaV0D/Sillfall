@@ -124,6 +124,16 @@ public sealed record VisitorConfig
 
     /// <summary>A notification says who came and how to collect it with the keyboard (helps with Narrator).</summary>
     public bool Announce { get; set; }
+
+    /// <summary>Snow guests (Frostl, Bröckel, Nordwin) may visit when enough snow lies. Default on.</summary>
+    public bool SnowGuests { get; set; } = true;
+}
+
+/// <summary>Snow-mode hotkey (ADR-0020).</summary>
+public sealed record SnowPlayConfig
+{
+    /// <summary>Register Ctrl+Alt+S. Default on.</summary>
+    public bool HotkeyEnabled { get; set; } = true;
 }
 
 public sealed record AdvancedConfig
@@ -193,6 +203,8 @@ public sealed record AppSettings
     public WeatherSyncConfig WeatherSync { get; set; } = new();
 
     public VisitorConfig Visitors { get; set; } = new();
+
+    public SnowPlayConfig SnowPlay { get; set; } = new();
 
     /// <summary>The user's own templates (presets are built in and not stored).</summary>
     public List<Scenes.Scene> Templates { get; set; } = [];
@@ -271,7 +283,9 @@ public sealed record AppSettings
         Visitors = Visitors is null ? new() : Visitors with
         {
             Frequency = Enum.IsDefined(Visitors.Frequency) ? Visitors.Frequency : Sillfall.Core.Visitors.VisitorFrequency.Sometimes,
+            SnowGuests = Visitors.Frequency == Sillfall.Core.Visitors.VisitorFrequency.Never ? false : Visitors.SnowGuests,
         },
+        SnowPlay = SnowPlay ?? new(),
         Templates = [.. (Templates ?? []).Where(scene => scene is not null).Select(scene => scene.Sanitized())],
     };
 
@@ -302,6 +316,10 @@ public sealed record AppSettings
             SunSide = SunSide,
             Wind = new Vector2(Wind.Speed, 0f),
             Gustiness = Wind.Gustiness,
+            Visitors = Visitors.Frequency,
+            VisitorsInteractive = Visitors.Interactive,
+            SnowGuests = Visitors.Frequency != Sillfall.Core.Visitors.VisitorFrequency.Never && Visitors.SnowGuests,
+            SnowPlayHotkey = SnowPlay.HotkeyEnabled,
         };
     }
 

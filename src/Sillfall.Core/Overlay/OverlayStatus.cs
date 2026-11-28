@@ -64,6 +64,15 @@ public sealed record OverlayStatus(
     /// <summary>Whether the shortcut for collecting a visitor without a mouse is registered.</summary>
     public bool CollectShortcutRegistered { get; init; }
 
+    /// <summary>Whether Ctrl+Alt+S could be registered.</summary>
+    public bool SnowModeShortcutRegistered { get; init; }
+
+    /// <summary>Snow mode is on (including the leave fade).</summary>
+    public bool SnowModeOn { get; init; }
+
+    /// <summary>Handles of the snow-mode capture windows. Empty when snow mode is off.</summary>
+    public IReadOnlyList<nint> SnowCaptureWindows { get; init; } = [];
+
     /// <summary>Visible surfaces computed from <see cref="Windows"/>.</summary>
     public IReadOnlyList<SurfaceSegment> Surfaces { get; init; } = [];
 

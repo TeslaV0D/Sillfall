@@ -1,0 +1,11 @@
+{
+  "name": "frostl-stealing",
+  "seed": 16,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 80, "y": 140, "width": 480, "height": 180 }
+  ],
+  "effects": { "snowFill": 22, "snowFrozen": true, "snowGuest": "frostl" },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 1.5 ]
+}
