@@ -53,6 +53,6 @@ Test pattern off. Compare against a build from before snow v2 when noting Task M
 
 ## 7. Goldens (after visual review)
 
-- [ ] Accept or reject each `golden-actual-snow-*.png` / `snow-gusty-*.png` / `snow-brushed-*.png` from the CI
-      `previews` artifact.
-- [ ] Only then copy approved images into `tests/Sillfall.Render.Tests/Goldens/` and push.
+- [x] Accept or reject each `golden-actual-snow-*.png` / `snow-gusty-*.png` / `snow-brushed-*.png` from the CI
+      `previews` artifact. Accepted by the maintainer for release 0.1.3.
+- [x] Only then copy approved images into `tests/Sillfall.Render.Tests/Goldens/` and push.
