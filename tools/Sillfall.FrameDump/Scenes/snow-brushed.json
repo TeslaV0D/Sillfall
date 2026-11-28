@@ -1,0 +1,28 @@
+{
+  // Cursor sweep over a piled window top edge: powder lifts while a thin layer remains.
+  "name": "snow-brushed",
+  "seed": 28,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 2, "x": 400, "y": 110, "width": 200, "height": 150 },
+    { "id": 1, "x": 60, "y": 170, "width": 280, "height": 160 }
+  ],
+  "effects": { "snow": 0.4, "snowFill": 20 },
+  "wind": { "x": 20, "gustiness": 0.2 },
+  "captures": [ 2.9, 3.4, 4.0, 5.5 ],
+  "events": [
+    { "at": 3.0, "cursorX": 70, "cursorY": 165 },
+    { "at": 3.0167, "cursorX": 92, "cursorY": 165 },
+    { "at": 3.0333, "cursorX": 114, "cursorY": 165 },
+    { "at": 3.05, "cursorX": 136, "cursorY": 165 },
+    { "at": 3.0667, "cursorX": 158, "cursorY": 165 },
+    { "at": 3.0833, "cursorX": 180, "cursorY": 165 },
+    { "at": 3.1, "cursorX": 202, "cursorY": 165 },
+    { "at": 3.1167, "cursorX": 224, "cursorY": 165 },
+    { "at": 3.1333, "cursorX": 246, "cursorY": 165 },
+    { "at": 3.15, "cursorX": 268, "cursorY": 165 },
+    { "at": 3.1667, "cursorX": 290, "cursorY": 165 },
+    { "at": 3.1833, "cursorX": 312, "cursorY": 165 },
+    { "at": 3.2, "cursorX": 334, "cursorY": 165 }
+  ]
+}
