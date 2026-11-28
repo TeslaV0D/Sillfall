@@ -38,7 +38,7 @@ green; FrameDump candidates come from the CI `previews` artifact — do not comm
 
 ## Goldens (maintainer)
 
-- [ ] Download CI `previews` for this PR.
-- [ ] Review `snow-docked`, `snow-side-by-side`, `snow-drifts`, `snow-drag`, and updated `snow-brushed` / other
-      `snow-*` candidates.
-- [ ] Approve and commit goldens in a follow-up, or request retunes.
+- [x] Download CI `previews` for this PR.
+- [x] Review `snow-docked`, `snow-side-by-side`, `snow-drifts`, `snow-drag`, and updated `snow-brushed` / other
+      `snow-*` candidates (accepted from run 46167789550 into `tests/Sillfall.Render.Tests/Goldens/`).
+- [x] Only then copy approved images into `tests/Sillfall.Render.Tests/Goldens/` and push.
