@@ -96,6 +96,12 @@ internal sealed class OverlayWindow : IDisposable
     /// <summary>How strongly the weather shows on this monitor, 0 to 1 (per-display intensity).</summary>
     public float Opacity { get; set; } = 1f;
 
+    /// <summary>Windows fill this monitor completely: it shows no weather (<c>SimulationContext.IsMonitorCovered</c>).</summary>
+    public bool Covered { get; set; }
+
+    /// <summary>An empty frame was presented since <see cref="Covered"/> became true: nothing to present until it changes.</summary>
+    public bool Blank { get; set; }
+
     public PresentResult Present(OverlayContent content, SurfaceSet? surfaces, Core.Rendering.RenderFrame? scene)
     {
         if (_surface is null)

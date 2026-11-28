@@ -66,4 +66,32 @@ public sealed class SimulationContext
     /// Effects multiply sizes, distances and speeds with it, so they look the same at every scaling.
     /// </summary>
     public float PixelScale { get; internal set; } = 1f;
+
+    /// <summary>Per monitor (same order as <see cref="Monitors"/>): windows fill it completely.</summary>
+    internal bool[] CoveredMonitors { get; set; } = [];
+
+    /// <summary>Number of monitors that windows fill completely (<see cref="IsMonitorCovered"/>).</summary>
+    public int CoveredMonitorCount { get; internal set; }
+
+    /// <summary>
+    /// Whether windows fill monitor <paramref name="index"/> completely: a maximized or full-screen window, or several
+    /// windows without a free spot between them (<see cref="MonitorCoverage"/>). Such a monitor shows no weather.
+    /// </summary>
+    public bool IsMonitorCovered(int index) => index >= 0 && index < CoveredMonitors.Length && CoveredMonitors[index];
+
+    /// <summary>Whether the point lies on a monitor that windows fill completely.</summary>
+    public bool IsCoveredAt(float x, float y)
+    {
+        int px = (int)MathF.Floor(x);
+        int py = (int)MathF.Floor(y);
+        for (int i = 0; i < Monitors.Count; i++)
+        {
+            if (Monitors[i].Bounds.Contains(px, py))
+            {
+                return IsMonitorCovered(i);
+            }
+        }
+
+        return false;
+    }
 }

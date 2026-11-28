@@ -38,12 +38,13 @@ public class ScreenUseTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Evaluate_BorderlessWindowCoveringTheMonitor_IsFullScreen(bool maximized)
+    public void Evaluate_BorderlessWindowCoveringTheMonitor_TakesOnlyItsMonitor(bool maximized)
     {
-        // A video or a browser after F11: no caption, the whole monitor.
+        // A video or a browser after F11: no caption, the whole monitor. The other monitors keep their weather.
         var sample = new ScreenUseSample(ShellNotificationState.Busy, new PixelRect(-1, -1, 2561, 1441), s_monitor, IsMaximized: maximized);
 
-        ScreenUseRules.Evaluate(sample).Should().Be((true, false));
+        ScreenUseRules.Evaluate(sample).Should().Be((false, false));
+        ScreenUseRules.FullScreenMonitor(sample).Should().Be(s_monitor);
     }
 
     [Fact]
@@ -88,12 +89,23 @@ public class ScreenUseTests
     }
 
     [Fact]
-    public void Evaluate_WindowOnAnotherMonitorCoveringIt_IsFullScreen()
+    public void FullScreenMonitor_WindowOnAnotherMonitorCoveringIt_IsThatMonitor()
     {
         var second = new PixelRect(2560, 0, 4480, 1080);
         var sample = new ScreenUseSample(ShellNotificationState.Busy, second, second);
 
-        ScreenUseRules.Evaluate(sample).FullScreen.Should().BeTrue();
+        ScreenUseRules.Evaluate(sample).FullScreen.Should().BeFalse();
+        ScreenUseRules.FullScreenMonitor(sample).Should().Be(second);
+    }
+
+    [Fact]
+    public void FullScreenMonitor_OrdinaryOrOwnOrDesktopWindows_IsEmpty()
+    {
+        ScreenUseRules.FullScreenMonitor(new ScreenUseSample(ShellNotificationState.Busy, new PixelRect(300, 200, 1300, 900), s_monitor, HasCaption: true)).IsEmpty.Should().BeTrue();
+        ScreenUseRules.FullScreenMonitor(new ScreenUseSample(ShellNotificationState.Busy, s_monitor, s_monitor, IsMaximized: true, HasCaption: true)).IsEmpty.Should().BeTrue();
+        ScreenUseRules.FullScreenMonitor(new ScreenUseSample(ShellNotificationState.Busy, s_monitor, s_monitor, IsOwnProcess: true)).IsEmpty.Should().BeTrue();
+        ScreenUseRules.FullScreenMonitor(new ScreenUseSample(ShellNotificationState.Busy, s_monitor, s_monitor, IsDesktop: true)).IsEmpty.Should().BeTrue();
+        ScreenUseRules.FullScreenMonitor(new ScreenUseSample(ShellNotificationState.AcceptsNotifications, s_monitor, s_monitor)).IsEmpty.Should().BeTrue();
     }
 
     [Fact]

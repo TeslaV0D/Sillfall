@@ -104,6 +104,22 @@ Finding F-19: a pause removed the overlays but left a visitor's hit window catch
 synced after the overlays changed, so a pause hides them (a held visitor is let go). Smoke check "Click-through while
 paused".
 
+## Amendment 2026-11: covered monitors
+
+Maintainer request after release 0.1.5: with a maximized window the weather still showed above it and on the taskbar.
+A monitor that windows fill completely now shows no weather at all, and only that monitor:
+
+- `MonitorCoverage` (Core, geometry only) decides per monitor whether the tracked windows, in any z-order, leave no
+  free spot in the work area: one maximized or full-screen window, or several windows (snapped side by side, in a
+  grid, overlapping). Slivers up to 2 px × scale between windows or along the edges count as covered.
+- The engine updates the verdict with the surfaces (`SimulationContext.IsMonitorCovered`). `OverlayHost` presents one
+  empty frame on a covered monitor and nothing after that, hides visitor hit windows there and stops the render loop
+  when no monitor has room left. The simulation keeps its state; the weather comes back when the monitor has room.
+- Borderless full screen (a video, F11, a borderless game) no longer pauses everything. `ScreenUseRules.FullScreenMonitor`
+  names its monitor, which counts as covered even when the window is not tracked; it is confirmed by two samples like
+  the global state (F-01). Direct3D exclusive mode and presentation mode still pause everywhere.
+- Checklist: `docs/manual-tests/covered-monitors.md`.
+
 ## Consequences
 
 - Windows behavior here cannot be replayed in CI: lock, standby, exclusive fullscreen games, RDP, Start menu. Checklist M13.
