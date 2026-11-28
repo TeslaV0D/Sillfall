@@ -67,5 +67,6 @@ how they are arranged (negative desktop origin is expected).
 
 ## 7. Goldens (after visual review)
 
-- [ ] Accept or reject each `golden-actual-snow-brushed-*.png` from the CI `previews` artifact.
-- [ ] Only then copy approved images into `tests/Sillfall.Render.Tests/Goldens/` and push.
+- [x] Accept or reject each `golden-actual-snow-brushed-*.png` / `snow-gusty-*.png` from the CI `previews` artifact
+      (accepted from run 46157412796 into `tests/Sillfall.Render.Tests/Goldens/`).
+- [x] Only then copy approved images into `tests/Sillfall.Render.Tests/Goldens/` and push.
