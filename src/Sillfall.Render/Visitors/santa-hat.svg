@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Generic red winter cap, not a brand hat. Own design (ASSETS.md). -->
+  <path d="M16 40 L32 8 L48 40 Z" fill="#C0392B"/>
+  <ellipse cx="32" cy="40" rx="18" ry="5" fill="#F5F7FA"/>
+  <circle cx="32" cy="8" r="5" fill="#F5F7FA"/>
+</svg>

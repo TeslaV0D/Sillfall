@@ -6,7 +6,9 @@ using Sillfall.Core.Desktop;
 using Sillfall.Core.Displays;
 using Sillfall.Core.Effects;
 using Sillfall.Core.Overlay;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Core.Surfaces;
+using Sillfall.Core.Visitors;
 using Sillfall.Platform.Desktop;
 using Sillfall.Platform.Displays;
 using Windows.Win32;
@@ -145,6 +147,9 @@ public sealed partial class OverlayHost : IDisposable
     private readonly Core.Effects.Grass.GrassEffect _grass = new();
     private readonly Core.Visitors.VisitorSystem _visitors = new((ulong)Environment.TickCount64);
     private readonly Core.Visitors.VisitorScheduler _visitorScheduler = new((ulong)Environment.TickCount64 + 1);
+    private readonly SnowBodySystem _snowBodies = new((ulong)Environment.TickCount64 + 2);
+    private readonly SnowPlayController _snowPlay = new();
+    private readonly SnowGuestPlanner _snowGuestPlanner = new((ulong)Environment.TickCount64 + 3);
     private readonly Core.Simulation.CursorMotion _cursor = new();
     private readonly bool _debugCursor;
     private bool _trackingPending;
@@ -186,6 +191,13 @@ public sealed partial class OverlayHost : IDisposable
         _engine.Add(_testDrops);
         _engine.Add(_rain);
         _engine.Add(_snow);
+        _snowBodies.SnowWorld = _snow;
+        _snowBodies.Visitors = _visitors;
+        _visitors.SnowWorld = _snow;
+        _visitors.Bodies = _snowBodies;
+        _snowPlay.Bodies = _snowBodies;
+        _snowPlay.SnowWorld = _snow;
+        _engine.Add(_snowBodies);
         _engine.Add(_leaves);
         _engine.Add(_visitors);
         _thread = new Thread(Run)
@@ -386,6 +398,7 @@ public sealed partial class OverlayHost : IDisposable
             RegisterWindowClass();
             _controlWindow = CreateControlWindow();
             RegisterCollectShortcut();
+            RegisterSnowModeShortcut();
             PInvoke.WTSRegisterSessionNotification((HWND)_controlWindow, NotifyForThisSession);
             PInvoke.SetTimer((HWND)_controlWindow, StateTimerId, StateIntervalMilliseconds, null);
             UpdateSystemState(power: true, animations: true, foreground: PInvoke.GetForegroundWindow());
@@ -526,6 +539,7 @@ public sealed partial class OverlayHost : IDisposable
         }
 
         UpdateBox(elapsed);
+        TickSnowPlay(start / (double)Stopwatch.Frequency);
         SyncHitWindows();
         Volatile.Write(ref _rainHitsPerSecond, _rain.HitsPerSecond);
         long simulated = Stopwatch.GetTimestamp();
@@ -537,7 +551,7 @@ public sealed partial class OverlayHost : IDisposable
             _measuredLoopFrames++;
         }
 
-        if (_engine.Frame.SpriteCount > 0 || _engine.Frame.HasAtmosphere || _engine.Frame.Visitors.Length > 0)
+        if (_engine.Frame.SpriteCount > 0 || _engine.Frame.HasAtmosphere || _engine.Frame.Visitors.Length > 0 || _engine.Frame.Sculptures.Length > 0)
         {
             _loopFramesSinceStart++;
         }
@@ -646,6 +660,9 @@ public sealed partial class OverlayHost : IDisposable
             if (_controlWindow != 0)
             {
                 UnregisterCollectShortcut();
+                UnregisterSnowModeShortcut();
+                UnregisterEscHotkey();
+                DestroySnowCaptureWindows();
                 PInvoke.WTSUnRegisterSessionNotification((HWND)_controlWindow);
                 PInvoke.DestroyWindow((HWND)_controlWindow);
                 _controlWindow = 0;
@@ -680,6 +697,11 @@ public sealed partial class OverlayHost : IDisposable
         {
             bool isControlWindow = window == (HWND)_controlWindow;
 
+            if (!isControlWindow && OnSnowCaptureMessage(window, message, out LRESULT snowHandled))
+            {
+                return snowHandled;
+            }
+
             if (!isControlWindow && OnHitWindowMessage(window, message, out LRESULT handled))
             {
                 return handled;
@@ -688,7 +710,7 @@ public sealed partial class OverlayHost : IDisposable
             switch (message)
             {
                 // Belt and braces next to WS_EX_TRANSPARENT: should a hit test ever reach an overlay, it passes through.
-                case PInvoke.WM_NCHITTEST when !isControlWindow && !IsHitWindow(window):
+                case PInvoke.WM_NCHITTEST when !isControlWindow && !IsHitWindow(window) && !IsSnowCaptureWindow(window):
                     return new LRESULT(PInvoke.HTTRANSPARENT);
 
                 case PInvoke.WM_MOUSEACTIVATE:
@@ -759,10 +781,11 @@ public sealed partial class OverlayHost : IDisposable
                 case PInvoke.WM_TIMER when isControlWindow && wParam.Value == PollTimerId:
                     UpdateWindows(force: false);
                     InviteVisitorWhenDue();
+                    InviteSnowGuestWhenDue(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
                     return new LRESULT(0);
 
-                case PInvoke.WM_HOTKEY when isControlWindow && wParam.Value == CollectHotkeyId:
-                    CollectFirstVisitor();
+                case PInvoke.WM_HOTKEY when isControlWindow:
+                    OnHotkey((int)wParam.Value);
                     return new LRESULT(0);
 
                 case CommandMessage when isControlWindow:
@@ -1200,6 +1223,16 @@ public sealed partial class OverlayHost : IDisposable
             Math.Clamp(MathF.Abs(_options.Wind.X) / 400f, 0f, 1f),
             _options.Grass.ClampedIntensity);
         _visitorScheduler.SetFrequency(_options.Visitors, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+        _snowGuestPlanner.SnowGuestsEnabled = _options.SnowGuests;
+        _snowPlay.SnowEnabled = _options.Snow.ClampedIntensity > 0f || _snow.IsActive;
+        _snowPlay.OverlayPaused = !_options.Enabled;
+        if (_snowPlay.IsOn && (!_options.Enabled || !_snowPlay.SnowEnabled))
+        {
+            _snowPlay.Exit(StopwatchTime(), immediate: true);
+            ApplySnowModeWindows(StopwatchTime());
+        }
+
+        RegisterSnowModeShortcut();
         if (_options.Visitors == Core.Visitors.VisitorFrequency.Never)
         {
             _visitors.LeaveAll();
@@ -1384,6 +1417,9 @@ public sealed partial class OverlayHost : IDisposable
             VisitorBox = CurrentBoxBounds(),
             VisitorHitWindows = [.. _hitWindows.Where((window, slot) => window != 0 && _hitVisitors[slot] != 0)],
             CollectShortcutRegistered = _hotkeyRegistered,
+            SnowModeShortcutRegistered = _snowHotkeyRegistered,
+            SnowModeOn = _snowPlay.IsOn,
+            SnowCaptureWindows = [.. _snowCaptureWindows.Where(window => window != 0)],
             Surfaces = [.. _engine.Context.Surfaces.Segments],
             WindowUpdates = _engine.WindowUpdates,
             WindowEvents = new Dictionary<WindowEventKind, long>(_engine.WindowEventCounts),

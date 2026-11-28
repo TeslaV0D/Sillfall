@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Brockel / Bröckel, a bear with a bobble hat. Own design (ASSETS.md). -->
+  <ellipse cx="18" cy="46" rx="6" ry="12" fill="#7A4A28"/>
+  <ellipse cx="46" cy="46" rx="6" ry="12" fill="#7A4A28"/>
+  <ellipse cx="32" cy="40" rx="18" ry="18" fill="#A66A3A"/>
+  <ellipse cx="32" cy="26" rx="13" ry="12" fill="#C48952"/>
+  <ellipse cx="18" cy="18" rx="5" ry="5" fill="#A66A3A"/>
+  <ellipse cx="46" cy="18" rx="5" ry="5" fill="#A66A3A"/>
+  <ellipse cx="32" cy="12" rx="12" ry="7" fill="#C0392B"/>
+  <circle cx="32" cy="5" r="4" fill="#E8EEF5"/>
+  <g id="eyes">
+    <circle cx="26" cy="24" r="3" fill="#FFFFFF"/><circle cx="26.4" cy="24.4" r="1.5" fill="#2E3440"/>
+    <circle cx="38" cy="24" r="3" fill="#FFFFFF"/><circle cx="38.4" cy="24.4" r="1.5" fill="#2E3440"/>
+  </g>
+  <ellipse cx="32" cy="31" rx="4" ry="3" fill="#5A3318"/>
+  <g id="foot-left"><ellipse cx="24" cy="59" rx="7" ry="2.6" fill="#5A3318"/></g>
+  <g id="foot-right"><ellipse cx="40" cy="59" rx="7" ry="2.6" fill="#5A3318"/></g>
+</svg>

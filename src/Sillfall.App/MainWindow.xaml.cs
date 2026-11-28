@@ -5,6 +5,7 @@ using Sillfall.Audio;
 using Sillfall.Core;
 using Sillfall.Core.Diagnostics;
 using Sillfall.Core.Overlay;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Platform.Desktop;
 using Sillfall.Platform.Overlay;
 using Sillfall.Platform.Shell;
@@ -66,6 +67,8 @@ public sealed partial class MainWindow : Window
         _overlay.VisitorCollected += OnOverlayVisitorCollected;
         _overlay.VisitorArrived += OnOverlayVisitorArrived;
         _overlay.VisitorDropped += OnOverlayVisitorDropped;
+        _overlay.SnowModeChanged += OnOverlaySnowModeChanged;
+        _overlay.SnowModeBlocked += OnOverlaySnowModeBlocked;
         Closed += OnClosed;
         AppWindow.Closing += OnClosing;
 
@@ -92,8 +95,30 @@ public sealed partial class MainWindow : Window
     /// <summary>A visitor was dropped outside the box. Raised on the UI thread.</summary>
     public event EventHandler<VisitorEventArgs>? VisitorDropped;
 
+    /// <summary>Snow mode went on or off. Raised on the UI thread.</summary>
+    public event EventHandler? SnowModeChanged;
+
+    /// <summary>Snow mode could not start. Raised on the UI thread.</summary>
+    public event EventHandler<SnowPlayBlockReason>? SnowModeBlocked;
+
     /// <summary>Whether Ctrl+Alt+V is ours (another program may have taken it first).</summary>
     public bool CollectShortcutRegistered => _overlay.CollectShortcutRegistered;
+
+    /// <summary>Whether Ctrl+Alt+S could be registered.</summary>
+    public bool SnowModeShortcutRegistered => _overlay.SnowModeShortcutRegistered;
+
+    /// <summary>Snow mode is on (including the leave fade).</summary>
+    public bool SnowModeOn => _overlay.SnowModeOn;
+
+    /// <summary>Toggles snow mode. Returns whether it is on afterwards.</summary>
+    public bool ToggleSnowMode() => _overlay.ToggleSnowMode();
+
+    /// <summary>Builds a snowman on the largest pile.</summary>
+    public bool BuildSnowman(out string reason) => _overlay.BuildSnowman(out reason);
+
+    public bool ConsumeBullseye() => _overlay.ConsumeBullseye();
+
+    public bool ConsumeFirstSnowman() => _overlay.ConsumeFirstSnowman();
 
     /// <summary>Lets a visitor come now ("invite", smoke test), optionally onto a given window.</summary>
     public bool InviteVisitor(Core.Visitors.VisitorKind? kind = null, nint onWindow = 0) => _overlay.SpawnVisitor(kind, onWindow);
@@ -360,6 +385,8 @@ public sealed partial class MainWindow : Window
         _overlay.VisitorCollected -= OnOverlayVisitorCollected;
         _overlay.VisitorArrived -= OnOverlayVisitorArrived;
         _overlay.VisitorDropped -= OnOverlayVisitorDropped;
+        _overlay.SnowModeChanged -= OnOverlaySnowModeChanged;
+        _overlay.SnowModeBlocked -= OnOverlaySnowModeBlocked;
         _overlay.Dispose();
         _tray?.Dispose();
         _tray = null;
@@ -380,6 +407,12 @@ public sealed partial class MainWindow : Window
 
     private void OnOverlayVisitorDropped(object? sender, VisitorEventArgs e) =>
         DispatcherQueue.TryEnqueue(() => VisitorDropped?.Invoke(this, e));
+
+    private void OnOverlaySnowModeChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() => SnowModeChanged?.Invoke(this, EventArgs.Empty));
+
+    private void OnOverlaySnowModeBlocked(object? sender, SnowPlayBlockReason e) =>
+        DispatcherQueue.TryEnqueue(() => SnowModeBlocked?.Invoke(this, e));
 
     private void OnOverlaySystemStateChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(() => SystemStateChanged?.Invoke(this, EventArgs.Empty));

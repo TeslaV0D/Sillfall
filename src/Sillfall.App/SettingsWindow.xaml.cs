@@ -716,6 +716,8 @@ public sealed partial class SettingsWindow : Window
                 on => _controller.Update(s => s with { Visitors = s.Visitors with { Interactive = on } })),
             Ui.Toggle(Texts.Get("Visitors.Announce"), config.Announce,
                 on => _controller.Update(s => s with { Visitors = s.Visitors with { Announce = on } })),
+            Ui.Toggle(Texts.Get("Visitors.SnowGuests"), config.SnowGuests,
+                on => _controller.Update(s => s with { Visitors = s.Visitors with { SnowGuests = on } })),
             Ui.Note(shortcut),
             Ui.ActionButton(Texts.Get("Visitors.Invite"), () =>
             {
@@ -736,7 +738,7 @@ public sealed partial class SettingsWindow : Window
             picture.Opacity = count > 0 ? 1 : 0.3;
             var card = Ui.Card(Ui.Stack(
                 picture,
-                new TextBlock { Text = profile.Name, Style = Ui.Resource<Style>("BodyStrongTextBlockStyle") },
+                new TextBlock { Text = VisitorCatalog.DisplayName(profile.Kind), Style = Ui.Resource<Style>("BodyStrongTextBlockStyle") },
                 Ui.Note(count > 0 ? Texts.Format("Visitors.CollectedCount", count) : Texts.Get("Visitors.NotMet")),
                 Ui.Note($"{Favourite(profile.Affinity)}, {Texts.Get($"Rarity.{profile.Rarity}")}")));
             card.Margin = new Thickness(0, 0, 8, 8);
@@ -759,6 +761,15 @@ public sealed partial class SettingsWindow : Window
         }
 
         Add(Ui.Card(achievements));
+
+        Add(Ui.Heading(Texts.Get("SnowPlay.Title")));
+        string snowHotkey = _controller.Window.SnowModeShortcutRegistered
+            ? Texts.Get("SnowPlay.HotkeyHint")
+            : Texts.Get("SnowPlay.HotkeyTaken");
+        Add(Ui.Card(Ui.Stack(
+            Ui.Toggle(Texts.Get("SnowPlay.Hotkey"), _controller.Settings.SnowPlay.HotkeyEnabled,
+                on => _controller.Update(s => s with { SnowPlay = s.SnowPlay with { HotkeyEnabled = on } })),
+            Ui.Note(snowHotkey))));
 
         Add(Ui.Heading(Texts.Get("Visitors.ShareCard")));
         Border shareCard = ShareCard(album);
