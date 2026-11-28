@@ -57,11 +57,30 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Kinetic friction coefficient for pile sliding (snow v3 estimate).</summary>
     public const float KineticFriction = 1.2f;
 
-    /// <summary>Window jump distance (snap / restore) in px at 100 % that dumps the snow (snow v3 estimate).</summary>
+    /// <summary>
+    /// A move this far (px at 100 %) out of rest, in one step, is a jump: the window was carried there (a browser's tab
+    /// drag catching up with the pointer, Win+Shift+Arrow). The snow goes along; no velocity or acceleration is derived
+    /// from the jump. Snaps that change the size are handled as resizes.
+    /// </summary>
     public const float SnapJumpDip = 200f;
 
     /// <summary>Smoothing time constant for window velocity, seconds (snow v3 estimate).</summary>
     private const float MotionSmoothTau = 0.04f;
+
+    /// <summary>
+    /// Smoothing time constant for window acceleration, seconds. Positions that wobble by a few pixels between samples
+    /// (custom frames, irregular updates) give alternating spikes that cancel out here instead of flinging the snow.
+    /// </summary>
+    private const float AccelerationSmoothTau = 0.03f;
+
+    /// <summary>Largest window acceleration the snow feels, px/s² at 100 %. Above it a sample is noise, not a hand.</summary>
+    private const float MaxWindowAcceleration = 20000f;
+
+    /// <summary>Fastest the snow slides relative to its window, px/s at 100 %.</summary>
+    private const float MaxSlideSpeed = 1500f;
+
+    /// <summary>Fastest a clump leaves a moving window, px/s at 100 %: it falls in sight instead of leaving the screen at once.</summary>
+    private const float MaxShedSpeed = 1200f;
 
     /// <summary>Angle of repose: neighbouring bins differ by at most this share of the bin width (about 45 degrees).</summary>
     private const float ReposeSlope = 1f;
@@ -289,6 +308,21 @@ public sealed class SnowEffect : IEffectSystem
     public int FlakeCount => _flakes;
 
     public int ClumpCount => _clumps;
+
+    /// <summary>Speed of the fastest clump in the air, in pixels per second. For tests.</summary>
+    public float FastestClumpSpeed
+    {
+        get
+        {
+            float fastest = 0f;
+            for (int i = 0; i < _clumps; i++)
+            {
+                fastest = MathF.Max(fastest, MathF.Sqrt((_clumpVx[i] * _clumpVx[i]) + (_clumpVy[i] * _clumpVy[i])));
+            }
+
+            return fastest;
+        }
+    }
 
     public int PowderCount => _powder;
 
@@ -1173,23 +1207,25 @@ public sealed class SnowEffect : IEffectSystem
         Vector2 acceleration = Vector2.Zero;
         float dt = (float)FrameTimeFallback(now, id);
 
-        if (_motion.TryGetValue(id, out Motion motion) && now - motion.Time <= MoveGap)
-        {
-            float alpha = 1f - MathF.Exp(-dt / MotionSmoothTau);
-            smoothed = motion.SmoothedVelocity + ((sample - motion.SmoothedVelocity) * alpha);
-            acceleration = (smoothed - motion.SmoothedVelocity) / MathF.Max(dt, 1e-4f);
-        }
-
-        // Snap / restore: a large jump from rest leaves the snow behind as clumps.
+        // A jump out of rest: the window was carried (a browser's tab drag catching up with the pointer). The snow
+        // goes along, and the jump makes no velocity: dividing it by one frame would fling the snow off the screen.
         float jumpX = windowEvent.Bounds.Left - windowEvent.PreviousBounds.Left;
         float jumpY = windowEvent.Bounds.Top - windowEvent.PreviousBounds.Top;
         float jump = MathF.Sqrt((jumpX * jumpX) + (jumpY * jumpY));
         bool wasResting = !_motion.TryGetValue(id, out Motion prior) || now - prior.Time > MoveGap || prior.SmoothedVelocity.Length() < 30f * _scale;
         if (wasResting && jump > SnapJumpDip * _scale)
         {
-            SlideOff(new SurfaceKey(id, SurfaceEdge.Top), windowEvent.PreviousBounds, 1f, Vector2.Zero, toss: false);
-            _motion[id] = new Motion(smoothed, Vector2.Zero, now);
+            _motion[id] = new Motion(Vector2.Zero, Vector2.Zero, now);
             return;
+        }
+
+        if (_motion.TryGetValue(id, out Motion motion) && now - motion.Time <= MoveGap)
+        {
+            float alpha = 1f - MathF.Exp(-dt / MotionSmoothTau);
+            smoothed = motion.SmoothedVelocity + ((sample - motion.SmoothedVelocity) * alpha);
+            Vector2 raw = ClampLength((smoothed - motion.SmoothedVelocity) / MathF.Max(dt, 1e-4f), MaxWindowAcceleration * _scale);
+            float beta = 1f - MathF.Exp(-dt / AccelerationSmoothTau);
+            acceleration = motion.Acceleration + ((raw - motion.Acceleration) * beta);
         }
 
         _motion[id] = new Motion(smoothed, acceleration, now);
@@ -1226,6 +1262,15 @@ public sealed class SnowEffect : IEffectSystem
 
         field.ResizeAnchored(next.Left, next.Right, prev.Left, prev.Right);
         EmitShedClumps(key, next, context);
+    }
+
+    /// <summary>Random spread for a clump leaving a window end, in px/s at 100 %.</summary>
+    private Vector2 ShedScatter() => new(_random.NextFloat(-40f, 40f), _random.NextFloat(-70f, 10f));
+
+    private static Vector2 ClampLength(Vector2 value, float max)
+    {
+        float lengthSquared = value.LengthSquared();
+        return lengthSquared > max * max ? value * (max / MathF.Sqrt(lengthSquared)) : value;
     }
 
     private float FrameTimeFallback(double now, long id)
@@ -1270,7 +1315,8 @@ public sealed class SnowEffect : IEffectSystem
                 int index = context.Windows.IndexOf(entry.Key);
                 if (index >= 0)
                 {
-                    Vector2 brake = -velocity / MotionSmoothTau;
+                    // A real stop after a sustained move, not a noisy sample: it may brake harder than a single sample.
+                    Vector2 brake = ClampLength(-velocity / MotionSmoothTau, 3f * MaxWindowAcceleration * _scale);
                     _motion[entry.Key] = new Motion(Vector2.Zero, brake, context.Time);
                     StepSlide(entry.Key, context.Windows[index].Bounds, dt, context);
                     StepSlide(entry.Key, context.Windows[index].Bounds, dt, context);
@@ -1323,6 +1369,7 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         slide += (a - (slip * sign)) * dt;
+        slide = Math.Clamp(slide, -MaxSlideSpeed * _scale, MaxSlideSpeed * _scale);
         if (MathF.Abs(slide) < 2f * _scale && MathF.Abs(a) <= stick)
         {
             slide = 0f;
@@ -1388,10 +1435,12 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         float clump = ClumpVolume * _scale * _scale;
-        var velocity = new Vector2(worldVelocityX, 0f);
+        var velocity = new Vector2(Math.Clamp(worldVelocityX, -MaxShedSpeed * _scale, MaxShedSpeed * _scale), 0f);
+        // Each clump gets its own speed and a little lift, so a hard jerk scatters the snow instead of stringing it
+        // out in a straight line of equally spaced clumps.
         while (field.LeftShed >= clump)
         {
-            if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(-15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (_random.NextFloat(1f, 4f) * _scale), clump, (velocity * _random.NextFloat(0.6f, 1f)) + (ShedScatter() + new Vector2(-15f, 0f)) * _scale, bounds.Top, key.OwnerId))
             {
                 break;
             }
@@ -1401,7 +1450,7 @@ public sealed class SnowEffect : IEffectSystem
 
         while (field.RightShed >= clump)
         {
-            if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (_random.NextFloat(1f, 4f) * _scale), clump, (velocity * _random.NextFloat(0.6f, 1f)) + (ShedScatter() + new Vector2(15f, 0f)) * _scale, bounds.Top, key.OwnerId))
             {
                 break;
             }

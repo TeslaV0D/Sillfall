@@ -35,17 +35,24 @@ public readonly record struct ScreenUseSample(
     bool HasCaption = false);
 
 /// <summary>
-/// Decides whether another app runs full screen (ADR-0016, amendment 2026-11).
+/// Decides whether another app runs full screen (ADR-0016, amendments 2026-11).
 /// <para>
-/// The shell's state alone cannot be trusted: Sillfall's own overlay is a topmost window that covers the monitor, and
-/// while it exists the shell reports <see cref="ShellNotificationState.Busy"/> whatever is in front (finding F-01).
-/// "Busy" therefore only counts when the foreground window itself covers its whole monitor and is not a plain
-/// maximized window, not the desktop and not one of this app's windows. Direct3D exclusive mode and presentation mode
-/// are reported by the shell for other apps only and are trusted as they are.
+/// Direct3D exclusive mode and presentation mode are reported by the shell for other apps only, are trusted as they
+/// are and pause the weather everywhere (<see cref="Evaluate"/>).
+/// </para>
+/// <para>
+/// A borderless full-screen window (a video, a browser after F11, a game in borderless mode) only takes its own
+/// monitor: the weather goes off there and stays on the others (<see cref="FullScreenMonitor"/>). The shell's state
+/// alone cannot be trusted for it: Sillfall's own overlay is a topmost window that covers the monitor, and while it
+/// exists the shell reports <see cref="ShellNotificationState.Busy"/> whatever is in front (finding F-01). "Busy"
+/// therefore only counts when the foreground window itself covers its whole monitor and is not a plain maximized
+/// window, not the desktop and not one of this app's windows. Maximized windows are handled by the window geometry
+/// (<c>MonitorCoverage</c>), like any set of windows that fills a monitor.
 /// </para>
 /// </summary>
 public static class ScreenUseRules
 {
+    /// <summary>Whether the weather pauses everywhere: Direct3D exclusive mode, presentation mode.</summary>
     public static (bool FullScreen, bool Presentation) Evaluate(in ScreenUseSample sample)
     {
         bool presentation = sample.State == ShellNotificationState.PresentationMode;
@@ -54,14 +61,21 @@ public static class ScreenUseRules
             return (false, presentation);
         }
 
-        bool fullScreen = sample.State switch
-        {
-            ShellNotificationState.RunningDirect3DFullScreen => true,
-            ShellNotificationState.Busy => !sample.IsDesktop && CoversMonitor(sample) && !(sample.IsMaximized && sample.HasCaption),
-            _ => false,
-        };
+        return (sample.State == ShellNotificationState.RunningDirect3DFullScreen, presentation);
+    }
 
-        return (fullScreen, presentation);
+    /// <summary>
+    /// The monitor that a borderless full-screen window in front fills, or an empty rectangle. Only that monitor loses
+    /// the weather.
+    /// </summary>
+    public static PixelRect FullScreenMonitor(in ScreenUseSample sample)
+    {
+        bool borderless = sample.State == ShellNotificationState.Busy
+            && !sample.IsOwnProcess
+            && !sample.IsDesktop
+            && CoversMonitor(sample)
+            && !(sample.IsMaximized && sample.HasCaption);
+        return borderless ? sample.MonitorBounds : default;
     }
 
     /// <summary>Whether the foreground window covers every pixel of its monitor.</summary>

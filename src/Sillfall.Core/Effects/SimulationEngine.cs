@@ -17,6 +17,8 @@ public sealed class SimulationEngine
 {
     private readonly List<IEffectSystem> _effects = [];
     private readonly SurfaceExtractor _extractor = new();
+    private readonly MonitorCoverage _coverage = new();
+    private PixelRect _fullScreenMonitor;
     private readonly WindowMotionTracker _motion = new();
     private readonly List<WindowEvent> _events = [];
     private readonly RenderFrame _frame = new();
@@ -89,7 +91,28 @@ public sealed class SimulationEngine
         Context.Monitors = monitors;
         Context.DesktopBounds = Union(monitors);
         Context.PixelScale = PrimaryScale(monitors);
+        if (Context.CoveredMonitors.Length != monitors.Count)
+        {
+            Context.CoveredMonitors = new bool[monitors.Count];
+        }
+
         _surfacesDirty = true;
+    }
+
+    /// <summary>
+    /// Bounds of the monitor where another app runs full screen without being one of the tracked windows (the shell
+    /// says so, <c>ScreenUseRules.FullScreenMonitor</c>), or an empty rectangle. That monitor counts as covered.
+    /// Returns whether the coverage of any monitor changed.
+    /// </summary>
+    public bool SetFullScreenMonitor(PixelRect bounds)
+    {
+        if (bounds == _fullScreenMonitor)
+        {
+            return false;
+        }
+
+        _fullScreenMonitor = bounds;
+        return UpdateCoverage();
     }
 
     /// <summary>
@@ -233,11 +256,33 @@ public sealed class SimulationEngine
     {
         _extractor.Extract(Context.Windows, Context.Monitors, Context.Surfaces);
         Context.SurfaceIndex.Build(Context.Surfaces);
+        UpdateCoverage();
         _surfacesDirty = false;
         foreach (IEffectSystem effect in _effects)
         {
             effect.OnSurfacesChanged(Context);
         }
+    }
+
+    /// <summary>Finds the monitors that windows fill completely. Returns whether any of them changed.</summary>
+    private bool UpdateCoverage()
+    {
+        bool[] covered = Context.CoveredMonitors;
+        bool changed = false;
+        int count = 0;
+        for (int i = 0; i < covered.Length && i < Context.Monitors.Count; i++)
+        {
+            MonitorInfo monitor = Context.Monitors[i];
+            PixelRect area = monitor.WorkArea.IsEmpty ? monitor.Bounds : monitor.WorkArea;
+            bool isCovered = (!_fullScreenMonitor.IsEmpty && _fullScreenMonitor == monitor.Bounds)
+                || _coverage.IsCovered(area, Context.Windows.Windows, monitor.ScaleFactor);
+            changed |= covered[i] != isCovered;
+            covered[i] = isCovered;
+            count += isCovered ? 1 : 0;
+        }
+
+        Context.CoveredMonitorCount = count;
+        return changed;
     }
 
     private static float PrimaryScale(IReadOnlyList<MonitorInfo> monitors)

@@ -124,6 +124,8 @@ public sealed partial class OverlayHost : IDisposable
     private Core.Settings.SystemState _systemState = Core.Settings.SystemState.Default;
     private uint _foregroundProcessId;
     private readonly Core.Settings.ScreenUseFilter _screenUse = new();
+    private Core.Geometry.PixelRect _fullScreenMonitor;
+    private Core.Geometry.PixelRect _fullScreenMonitorCandidate;
 
     /// <summary>Process id to "the app rules hide the weather over its windows", filled as processes appear.</summary>
     private readonly Dictionary<uint, bool> _weatherHiddenByProcess = [];
@@ -451,7 +453,8 @@ public sealed partial class OverlayHost : IDisposable
     /// <summary>Starts or stops the render loop depending on whether any effect is active.</summary>
     private void UpdateAnimation()
     {
-        bool shouldAnimate = _overlays.Count > 0 && _engine.IsActive;
+        RefreshCoverage();
+        bool shouldAnimate = _overlays.Count > 0 && _engine.IsActive && AnyOverlayUncovered();
         if (shouldAnimate && !_animating)
         {
             _animating = true;
@@ -542,9 +545,79 @@ public sealed partial class OverlayHost : IDisposable
         _animationFrames++;
         _frameStatistics.Add(elapsed, (simulated - start) / (double)Stopwatch.Frequency);
 
-        if (!_engine.IsActive)
+        if (!_engine.IsActive || !AnyOverlayUncovered())
         {
             UpdateAnimation();
+        }
+    }
+
+    /// <summary>
+    /// Copies the engine's verdict (windows fill the monitor completely) to the overlays. Returns whether any overlay
+    /// changed. Allocation-free: it runs every frame.
+    /// </summary>
+    private bool RefreshCoverage()
+    {
+        bool changed = false;
+        IReadOnlyList<MonitorInfo> monitors = _engine.Context.Monitors;
+        foreach (OverlayWindow overlay in _overlays.Values)
+        {
+            bool covered = false;
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                if (string.Equals(monitors[i].DeviceName, overlay.Monitor.DeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    covered = _engine.Context.IsMonitorCovered(i);
+                    break;
+                }
+            }
+
+            if (covered != overlay.Covered)
+            {
+                overlay.Covered = covered;
+                overlay.Blank = false;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private bool AnyOverlayUncovered()
+    {
+        foreach (OverlayWindow overlay in _overlays.Values)
+        {
+            if (!overlay.Covered)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A maximized or full-screen window, or several windows, filled a monitor or left it again: that monitor's weather
+    /// goes off or comes back, and the render loop stops when no monitor has room left.
+    /// </summary>
+    private void OnCoverageChanged()
+    {
+        RefreshCoverage();
+        SyncHitWindows();
+        if (_animating)
+        {
+            if (!AnyOverlayUncovered())
+            {
+                UpdateAnimation();
+            }
+
+            return;
+        }
+
+        UpdateAnimation();
+        if (!_animating)
+        {
+            // The loop stays off: clear the monitors that just got covered (or show what is there again).
+            PresentAll();
         }
     }
 
@@ -846,12 +919,41 @@ public sealed partial class OverlayHost : IDisposable
     {
         Core.Settings.ScreenUseSample sample = Shell.SystemInfo.ScreenUse();
         (bool FullScreen, bool Presentation) published = _screenUse.Update(Core.Settings.ScreenUseRules.Evaluate(sample));
-        if (_screenUse.Pending && _controlWindow != 0)
+        bool pending = _screenUse.Pending | UpdateFullScreenMonitor(Core.Settings.ScreenUseRules.FullScreenMonitor(sample));
+        if (pending && _controlWindow != 0)
         {
             PInvoke.SetTimer((HWND)_controlWindow, ScreenUseConfirmTimerId, ScreenUseConfirmMilliseconds, null);
         }
 
         return published;
+    }
+
+    /// <summary>
+    /// A borderless full-screen window takes only its own monitor. Most are tracked windows and fill it anyway; this
+    /// also covers the ones that are not. Like the global state, a change is taken after two agreeing samples (F-01).
+    /// Returns whether a change waits for confirmation.
+    /// </summary>
+    private bool UpdateFullScreenMonitor(Core.Geometry.PixelRect monitor)
+    {
+        if (monitor == _fullScreenMonitor)
+        {
+            _fullScreenMonitorCandidate = monitor;
+            return false;
+        }
+
+        if (monitor != _fullScreenMonitorCandidate)
+        {
+            _fullScreenMonitorCandidate = monitor;
+            return true;
+        }
+
+        _fullScreenMonitor = monitor;
+        if (_engine.SetFullScreenMonitor(monitor) && RefreshCoverage())
+        {
+            OnCoverageChanged();
+        }
+
+        return false;
     }
 
     private void UpdateSystemState(bool power, bool animations, HWND foreground)
@@ -996,6 +1098,11 @@ public sealed partial class OverlayHost : IDisposable
 
         _enumerator.Capture(_capture, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
         bool changed = _engine.SetWindows(_capture);
+
+        if (changed && RefreshCoverage())
+        {
+            OnCoverageChanged();
+        }
 
         if (changed && !force && !_animating && _options.ShowSurfaces)
         {
@@ -1190,8 +1297,22 @@ public sealed partial class OverlayHost : IDisposable
         {
             // A plain loop instead of LINQ: this runs every frame and must not allocate.
             bool allPresented = true;
+            RefreshCoverage();
             foreach (OverlayWindow overlay in _overlays.Values)
             {
+                // Windows fill this monitor: no weather, not even on the taskbar. One empty frame, then nothing to do.
+                if (overlay.Covered)
+                {
+                    if (!overlay.Blank)
+                    {
+                        PresentResult blank = overlay.Present(_options.Content, null, null);
+                        overlay.Blank = blank == PresentResult.Presented;
+                        allPresented &= overlay.Blank;
+                    }
+
+                    continue;
+                }
+
                 allPresented &= overlay.Present(_options.Content, surfaces, scene) == PresentResult.Presented;
             }
 
@@ -1218,6 +1339,7 @@ public sealed partial class OverlayHost : IDisposable
         foreach (OverlayWindow overlay in _overlays.Values)
         {
             overlay.CreateSurface(_renderer);
+            overlay.Blank = false;
         }
     }
 

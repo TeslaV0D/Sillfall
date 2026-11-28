@@ -142,6 +142,12 @@ public sealed partial class OverlayHost
                     continue;
                 }
 
+                // Not drawn on a monitor that windows fill: no hit window may catch clicks over it there.
+                if (_engine.Context.IsCoveredAt(visitor.Bounds.Left + (visitor.Bounds.Width / 2f), visitor.Bounds.Top + (visitor.Bounds.Height / 2f)))
+                {
+                    continue;
+                }
+
                 PlaceHitWindow(used++, visitor.Id, visitor.Bounds);
             }
         }
