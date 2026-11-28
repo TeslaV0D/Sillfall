@@ -75,6 +75,12 @@ public sealed record OverlayOptions
     /// <summary>Visitors can be picked up and dropped into the box (opt-in, milestone M11).</summary>
     public bool VisitorsInteractive { get; init; }
 
+    /// <summary>Snow guests may visit when enough snow lies (ADR-0020). Off when visitors are Never.</summary>
+    public bool SnowGuests { get; init; } = true;
+
+    /// <summary>Register the snow-mode hotkey Ctrl+Alt+S.</summary>
+    public bool SnowPlayHotkey { get; init; } = true;
+
     /// <summary>Settings of one monitor, or the defaults.</summary>
     public Settings.DisplayConfig Display(string deviceName)
     {

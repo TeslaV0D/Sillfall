@@ -169,4 +169,54 @@ public sealed class VisitorAlbumTests : IDisposable
         clean.Visitors[0].FirstCollected.Should().Be(s_now.AddDays(-1));
         clean.Achievements.Should().Equal(Achievement.FirstGuest);
     }
+
+    [Fact]
+    public void FullHouse_MeansTheEightClassics_NotSnowGuests()
+    {
+        var album = new VisitorAlbum();
+        DateTimeOffset time = s_now;
+        foreach (VisitorProfile profile in VisitorCatalog.Classic)
+        {
+            album = album.Collect(profile.Kind, s_calm, time).Album;
+            time += TimeSpan.FromMinutes(10);
+        }
+
+        album.Has(Achievement.FullHouse).Should().BeTrue();
+        album.Has(Achievement.WinterCrew).Should().BeFalse();
+        album.Collect(VisitorKind.Frostl, s_calm, time, sackFill: 0.2f).Album.Has(Achievement.WinterCrew).Should().BeFalse();
+    }
+
+    [Fact]
+    public void WinterCrew_NeedsAllThreeSnowGuests()
+    {
+        var album = new VisitorAlbum();
+        DateTimeOffset time = s_now;
+        foreach (VisitorProfile profile in VisitorCatalog.SnowGuests)
+        {
+            album = album.Collect(profile.Kind, s_calm, time).Album;
+            time += TimeSpan.FromMinutes(10);
+        }
+
+        album.Has(Achievement.WinterCrew).Should().BeTrue();
+        album.Has(Achievement.FullHouse).Should().BeFalse();
+    }
+
+    [Fact]
+    public void CaughtRedHanded_NeedsAHalfFullSack()
+    {
+        new VisitorAlbum().Collect(VisitorKind.Frostl, s_calm, s_now, sackFill: 0.49f).Reward.NewAchievements
+            .Should().NotContain(Achievement.CaughtRedHanded);
+        new VisitorAlbum().Collect(VisitorKind.Frostl, s_calm, s_now, sackFill: 0.5f).Reward.NewAchievements
+            .Should().Contain(Achievement.CaughtRedHanded);
+    }
+
+    [Fact]
+    public void RecordUserSculpture_GrantsFirstSnowmanAndMasterBuilder()
+    {
+        (VisitorAlbum album, IReadOnlyList<Achievement> first) = new VisitorAlbum().RecordUserSculpture(1, snowman: true);
+        first.Should().Contain(Achievement.FirstSnowman);
+        album.Has(Achievement.MasterBuilder).Should().BeFalse();
+        album = album.RecordUserSculpture(5, snowman: false).Album;
+        album.Has(Achievement.MasterBuilder).Should().BeTrue();
+    }
 }

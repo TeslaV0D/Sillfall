@@ -13,6 +13,21 @@ public enum VisitorSound
 
     /// <summary>A falling "hmpf" when it is dropped outside the box.</summary>
     Sulk,
+
+    /// <summary>Frostl scoops snow into the sack (soft noise burst).</summary>
+    Scoop,
+
+    /// <summary>A snowball bursts on landing.</summary>
+    Splat,
+
+    /// <summary>A snowman is finished.</summary>
+    Pling,
+
+    /// <summary>Frostl's sack hits the ground.</summary>
+    SackDrop,
+
+    /// <summary>A ball or sculpture crumbles.</summary>
+    Crumble,
 }
 
 /// <summary>
@@ -37,6 +52,9 @@ public static class VisitorSynth
         VisitorKind.Drift => 740f,
         VisitorKind.Sprout => 820f,
         VisitorKind.Nim => 880f,
+        VisitorKind.Frostl => 480f,
+        VisitorKind.Brockel => 430f,
+        VisitorKind.Nordwin => 640f,
         _ => 700f,
     };
 
@@ -53,6 +71,11 @@ public static class VisitorSynth
                 0.62f,
                 [(0f, pitch, 1f, 0.12f), (0.08f, pitch * 1.26f, 1f, 0.12f), (0.16f, pitch * 1.5f, 1f, 0.16f), (0.26f, pitch * 2f, 1f, 0.3f)],
                 sparkle: 0.35f),
+            VisitorSound.Scoop => Notes(sampleRate, 0.18f, [(0f, pitch * 0.55f, 0.8f, 0.16f)], sparkle: 0.12f),
+            VisitorSound.Splat => Notes(sampleRate, 0.22f, [(0f, pitch * 0.4f, 0.55f, 0.2f)], sparkle: 0.08f),
+            VisitorSound.Pling => Notes(sampleRate, 0.4f, [(0f, pitch * 1.5f, 1.1f, 0.12f), (0.08f, pitch * 2.2f, 1.05f, 0.22f)], sparkle: 0.4f),
+            VisitorSound.SackDrop => Notes(sampleRate, 0.28f, [(0f, pitch * 0.35f, 0.7f, 0.24f)], sparkle: 0f, vibrato: 4f),
+            VisitorSound.Crumble => Notes(sampleRate, 0.32f, [(0f, pitch * 0.5f, 0.6f, 0.28f)], sparkle: 0.18f),
             _ => Notes(sampleRate, 0.36f, [(0f, pitch * 0.9f, 0.62f, 0.3f)], sparkle: 0f, vibrato: 7f),
         };
 

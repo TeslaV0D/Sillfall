@@ -118,6 +118,18 @@ public sealed record PreviewEffects
     /// Starts fog and sun at full strength instead of letting them fade in, so a capture at 0 s shows them.
     /// </summary>
     public bool SkipFadeIn { get; set; }
+
+    /// <summary>Places a snowman on the largest pile after <see cref="SnowFill"/>.</summary>
+    public bool BuildSnowman { get; set; }
+
+    /// <summary>Sculpture kind to place after fill: snowman, igloo, snowSanta, effigy, …</summary>
+    public string? Sculpture { get; set; }
+
+    /// <summary>Snow guest to spawn: frostl, brockel, nordwin, tuck.</summary>
+    public string? SnowGuest { get; set; }
+
+    /// <summary>Shows the frost frame of snow mode.</summary>
+    public bool SnowModeFrame { get; set; }
 }
 
 public sealed record PreviewWind

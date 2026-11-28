@@ -60,6 +60,8 @@ public static class RuntimeOptions
             SnowStays = snowStays,
             Visitors = settings.Visitors.Frequency,
             VisitorsInteractive = settings.Visitors.Interactive,
+            SnowGuests = settings.Visitors.Frequency != Sillfall.Core.Visitors.VisitorFrequency.Never && settings.Visitors.SnowGuests,
+            SnowPlayHotkey = settings.SnowPlay.HotkeyEnabled,
         };
     }
 

@@ -1,9 +1,11 @@
 using System.Numerics;
 using Sillfall.Core.Desktop;
 using Sillfall.Core.Effects;
+using Sillfall.Core.Effects.Snow;
 using Sillfall.Core.Geometry;
 using Sillfall.Core.Rendering;
 using Sillfall.Core.Simulation;
+using Sillfall.Core.SnowPlay;
 using Sillfall.Core.Surfaces;
 
 namespace Sillfall.Core.Visitors;
@@ -34,7 +36,7 @@ public enum VisitorState
 }
 
 /// <summary>A visitor as the host sees it (hit windows, keyboard alternative, diagnostics).</summary>
-public readonly record struct VisitorInfo(int Id, VisitorKind Kind, VisitorState State, Vector2 Feet, PixelRect Bounds, VisitorProp Prop, SurfaceKey? Surface);
+public readonly record struct VisitorInfo(int Id, VisitorKind Kind, VisitorState State, Vector2 Feet, PixelRect Bounds, VisitorProp Prop, SurfaceKey? Surface, VisitorTask Task = VisitorTask.None, float SackFill = 0f);
 
 /// <summary>
 /// The visitors (PLAN.md, section 6): a state machine per character. A visitor appears on the top edge of a window
@@ -87,6 +89,15 @@ public sealed class VisitorSystem : IEffectSystem
     /// <summary>The weather on screen; the host updates it when the options change.</summary>
     public WeatherMood Mood { get; set; }
 
+    /// <summary>Snow piles, set once by the host. Null when snow is off.</summary>
+    public ISnowWorld? SnowWorld { get; set; }
+
+    /// <summary>Snowballs and sculptures, set once by the host.</summary>
+    public SnowBodySystem? Bodies { get; set; }
+
+    /// <summary>Cursor position for Tuck's return throw, desktop pixels.</summary>
+    public Vector2 Aim { get; set; }
+
     /// <summary>A visitor (index below <see cref="Count"/>).</summary>
     public VisitorInfo this[int index]
     {
@@ -94,7 +105,7 @@ public sealed class VisitorSystem : IEffectSystem
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_count, nameof(index));
             ref Visitor v = ref _visitors[index];
-            return new VisitorInfo(v.Id, v.Kind, v.State, new Vector2(v.X, v.Y), Bounds(in v), v.Prop, v.OnSurface ? v.Surface : null);
+            return new VisitorInfo(v.Id, v.Kind, v.State, new Vector2(v.X, v.Y), Bounds(in v), v.Prop, v.OnSurface ? v.Surface : null, v.Task, SackFill(in v));
         }
     }
 
@@ -102,7 +113,9 @@ public sealed class VisitorSystem : IEffectSystem
     /// Lets <paramref name="kind"/> appear on a random visible top edge (windows preferred, else the taskbar). Returns
     /// <see langword="false"/> when there is no room or no place wide enough.
     /// </summary>
-    public bool Spawn(VisitorKind kind, SimulationContext context)
+    public bool Spawn(VisitorKind kind, SimulationContext context) => Spawn(kind, context, VisitorTask.None);
+
+    public bool Spawn(VisitorKind kind, SimulationContext context, VisitorTask task)
     {
         ArgumentNullException.ThrowIfNull(context);
         _scale = context.PixelScale;
@@ -127,12 +140,15 @@ public sealed class VisitorSystem : IEffectSystem
 
         SurfaceSegment segment = segments[chosen];
         float margin = height * 0.6f;
-        Place(kind, segment, _random.NextFloat(segment.Start + margin, segment.End - margin));
+        Place(kind, segment, _random.NextFloat(segment.Start + margin, segment.End - margin), task);
         return true;
     }
 
     /// <summary>Lets <paramref name="kind"/> appear at column <paramref name="x"/> of a surface (tests, smoke test).</summary>
-    public bool SpawnAt(VisitorKind kind, SimulationContext context, SurfaceKey surface, float x)
+    public bool SpawnAt(VisitorKind kind, SimulationContext context, SurfaceKey surface, float x) =>
+        SpawnAt(kind, context, surface, x, VisitorTask.None);
+
+    public bool SpawnAt(VisitorKind kind, SimulationContext context, SurfaceKey surface, float x, VisitorTask task)
     {
         ArgumentNullException.ThrowIfNull(context);
         _scale = context.PixelScale;
@@ -145,7 +161,7 @@ public sealed class VisitorSystem : IEffectSystem
         {
             if (segment.Key == surface && x >= segment.Start && x < segment.End)
             {
-                Place(kind, segment, x);
+                Place(kind, segment, x, task);
                 return true;
             }
         }
@@ -153,12 +169,13 @@ public sealed class VisitorSystem : IEffectSystem
         return false;
     }
 
-    private void Place(VisitorKind kind, in SurfaceSegment segment, float x)
+    private void Place(VisitorKind kind, in SurfaceSegment segment, float x, VisitorTask task)
     {
         _visitors[_count++] = new Visitor
         {
             Id = _nextId++,
             Kind = kind,
+            Task = task,
             State = VisitorState.Entering,
             StateDuration = EnterSeconds,
             VisitLeft = _random.NextFloat(MinVisitSeconds, MaxVisitSeconds),
@@ -170,6 +187,7 @@ public sealed class VisitorSystem : IEffectSystem
             LocalX = x - segment.Origin,
             BlinkTimer = _random.NextFloat(1f, 4f),
             Scale = 0f,
+            HeldBall = -1,
         };
     }
 
@@ -190,6 +208,9 @@ public sealed class VisitorSystem : IEffectSystem
 
             i++;
         }
+
+        Bodies?.Rebook();
+        BookSacks();
     }
 
     public void OnWindowEvent(in WindowEvent windowEvent, SimulationContext context)
@@ -210,6 +231,12 @@ public sealed class VisitorSystem : IEffectSystem
                 Vector2 push = windowEvent.Kind == WindowEventKind.Shaken
                     ? new Vector2(_random.NextFloat(-220f, 220f), _random.NextFloat(-420f, -280f))
                     : new Vector2(_random.NextFloat(-40f, 40f), -60f);
+                if (v.Kind == VisitorKind.Frostl && v.Sack > 0f)
+                {
+                    SpillSack(ref v, 0.3f, context);
+                }
+
+                DropCarried(ref v);
                 Launch(ref v, push * _scale);
             }
         }
@@ -276,6 +303,7 @@ public sealed class VisitorSystem : IEffectSystem
                 Alpha = fade,
                 Scale = v.State == VisitorState.Entering ? EaseOutBack(fade) : v.State == VisitorState.Leaving ? 0.6f + (0.4f * fade) : 1f,
                 Held = v.State == VisitorState.Held,
+                SackFill = SackFill(in v),
             });
         }
     }
@@ -290,6 +318,7 @@ public sealed class VisitorSystem : IEffectSystem
         }
 
         ref Visitor v = ref _visitors[index];
+        DropCarried(ref v);
         v.State = VisitorState.Held;
         v.StateTime = 0f;
         v.OnSurface = false;
@@ -332,6 +361,7 @@ public sealed class VisitorSystem : IEffectSystem
             return kind;
         }
 
+        DropCarried(ref v);
         v.Offended = true;
         Launch(ref v, Vector2.Zero);
         return null;
@@ -380,6 +410,45 @@ public sealed class VisitorSystem : IEffectSystem
     /// <summary>Drawing height of a visitor in pixels.</summary>
     public float HeightOf(VisitorKind kind) => VisitorCatalog.StandardHeight * VisitorCatalog.Get(kind).Size * _scale;
 
+    /// <summary>Frostl's sack fill 0..1, for the album and the renderer.</summary>
+    public float SackFillOf(int id)
+    {
+        int index = IndexOf(id);
+        return index < 0 ? 0f : SackFill(in _visitors[index]);
+    }
+
+    /// <summary>A thrown ball hit this visitor: launch or flinch, special reactions for Frostl and Tuck.</summary>
+    public void HitByBall(int id, Vector2 delta, SimulationContext context)
+    {
+        int index = IndexOf(id);
+        if (index < 0)
+        {
+            return;
+        }
+
+        ref Visitor v = ref _visitors[index];
+        v.Squash = 1f;
+        v.Offended = true;
+        v.Flinch = 1.5f;
+        if (v.Kind == VisitorKind.Frostl && v.Sack > 0f)
+        {
+            SpillSack(ref v, 0.5f, context);
+            Begin(ref v, VisitorState.Sulking, 0f);
+        }
+
+        if (v.Kind == VisitorKind.Tuck && v.ThrowCooldown <= 0f && SnowWorld is not null && Bodies is not null)
+        {
+            v.ThrowCooldown = 3f;
+            v.ThrowIn = 0.6f;
+        }
+
+        if (delta.Length() > SnowPlayConstants.VisitorLaunchDelta * _scale)
+        {
+            DropCarried(ref v);
+            Launch(ref v, delta);
+        }
+    }
+
     private static float EaseOutBack(float t)
     {
         const float C = 1.7f;
@@ -422,7 +491,7 @@ public sealed class VisitorSystem : IEffectSystem
         PickSpawnSegment(segments, minimumLength, windows, ref _random);
 
     private VisitorExpression Expression(in Visitor v, VisitorProfile profile) =>
-        v.Offended ? VisitorExpression.Sulky
+        v.Offended || v.Flinch > 0f ? VisitorExpression.Sulky
         : profile.Affinity != WeatherAffinity.Any && Mood.Of(profile.Affinity) >= WeatherMood.Threshold ? VisitorExpression.Happy
         : VisitorExpression.Calm;
 
@@ -431,6 +500,17 @@ public sealed class VisitorSystem : IEffectSystem
     {
         v.StateTime += dt;
         v.Squash = Math.Max(0f, v.Squash - (dt * 4f));
+        v.Flinch = Math.Max(0f, v.Flinch - dt);
+        v.ThrowCooldown = Math.Max(0f, v.ThrowCooldown - dt);
+        if (v.ThrowIn > 0f)
+        {
+            v.ThrowIn -= dt;
+            if (v.ThrowIn <= 0f)
+            {
+                ReturnThrow(ref v, context);
+            }
+        }
+
         Blink(ref v, dt);
         UpdateProp(ref v, dt);
 
@@ -501,13 +581,28 @@ public sealed class VisitorSystem : IEffectSystem
             return true;
         }
 
+        float snowH = SnowHeight(in v);
+        if (v.State != VisitorState.Held && snowH >= SnowPlayConstants.PileHitMinHeight * _scale && HopOffOnJerk(ref v, segment, context))
+        {
+            return true;
+        }
+
         VisitorProfile profile = VisitorCatalog.Get(v.Kind);
         bool sulking = v.State == VisitorState.Sulking;
-        float speed = profile.WalkSpeed * _scale * (sulking ? 2.2f : 1f);
         float height = HeightOf(v.Kind);
+        float trudge = 1f - (0.5f * Math.Clamp(snowH / MathF.Max(0.5f * height, 1f), 0f, 1f));
+        float load = LoadOf(in v);
+        float speed = profile.WalkSpeed * _scale * (sulking ? 2.2f : 1f) * trudge;
+        if (v.Kind == VisitorKind.Frostl)
+        {
+            speed /= 1f + (1.5f * load);
+        }
+
         float margin = height * 0.3f;
+        float previousStep = v.Step;
         float next = v.X + (v.Facing * speed * dt);
         v.Step += speed * dt / (height * 0.6f);
+        Footprint(ref v, previousStep, segment);
 
         if (next < segment.Start + margin || next > segment.End - margin)
         {
@@ -540,7 +635,8 @@ public sealed class VisitorSystem : IEffectSystem
         }
 
         Linger(ref v, dt);
-        if (v.State == VisitorState.Walking && _random.NextFloat() < dt * 0.15f)
+        DriveTask(ref v, dt, context, segment);
+        if (v.State == VisitorState.Walking && v.Task == VisitorTask.None && _random.NextFloat() < dt * 0.15f)
         {
             Begin(ref v, VisitorState.Idle, _random.NextFloat(1f, 3f));
         }
@@ -590,8 +686,14 @@ public sealed class VisitorSystem : IEffectSystem
     private bool TryJump(ref Visitor v, SimulationContext context)
     {
         float height = HeightOf(v.Kind);
-        float reach = JumpReach * _scale;
-        float climb = JumpClimb * _scale;
+        float load = LoadOf(in v);
+        float reach = JumpReach * _scale * (1f - (0.4f * load));
+        float climb = JumpClimb * _scale * (1f - (0.4f * load));
+        if (v.Kind == VisitorKind.Brockel)
+        {
+            reach *= 0.7f;
+            climb *= 0.7f;
+        }
         float best = float.MaxValue;
         float targetX = 0f;
         float targetY = 0f;
@@ -648,9 +750,9 @@ public sealed class VisitorSystem : IEffectSystem
     }
 
     /// <summary>Puts a standing visitor where its surface is now. False when the spot is no longer visible.</summary>
-    private static bool Follow(ref Visitor v, SimulationContext context) => Follow(ref v, context, out _);
+    private bool Follow(ref Visitor v, SimulationContext context) => Follow(ref v, context, out _);
 
-    private static bool Follow(ref Visitor v, SimulationContext context, out SurfaceSegment found)
+    private bool Follow(ref Visitor v, SimulationContext context, out SurfaceSegment found)
     {
         found = default;
         if (!v.OnSurface)
@@ -669,7 +771,14 @@ public sealed class VisitorSystem : IEffectSystem
             if (x >= segment.Start && x < segment.End)
             {
                 v.X = x;
-                v.Y = segment.Position;
+                float snowH = SnowWorld?.SurfaceHeightAt(segment.Key, v.LocalX) ?? 0f;
+                float share = VisitorCatalog.SinkShare(v.Kind);
+                float targetSink = snowH * share;
+                float k = 1f - MathF.Exp(-context.PixelScale <= 0f ? 1f : (1f / 0.1f) * (1f / 60f));
+                // Smooth with τ = 0.1 s. dt is not here; approximate with a 60 Hz step when called per frame.
+                k = 1f - MathF.Exp(-1f / 0.1f * (1f / 60f));
+                v.Sink += (targetSink - v.Sink) * k;
+                v.Y = segment.Position - (snowH - v.Sink);
                 found = segment;
                 return true;
             }
@@ -762,8 +871,322 @@ public sealed class VisitorSystem : IEffectSystem
 
     private void RemoveAt(int index)
     {
+        if (_visitors[index].Kind == VisitorKind.Frostl && _visitors[index].Sack > 0f && SnowWorld is not null)
+        {
+            if (_visitors[index].State == VisitorState.Leaving)
+            {
+                SnowWorld.Ledger.CarriedAwayVolume += _visitors[index].Sack;
+                _visitors[index].Sack = 0f;
+            }
+        }
+
+        DropCarried(ref _visitors[index]);
         _visitors[index] = _visitors[_count - 1];
         _count--;
+    }
+
+    private float SnowHeight(in Visitor v) =>
+        v.OnSurface ? SnowWorld?.SurfaceHeightAt(v.Surface, v.LocalX) ?? 0f : 0f;
+
+    private float LoadOf(in Visitor v)
+    {
+        if (v.Kind == VisitorKind.Frostl)
+        {
+            float cap = SnowPlayConstants.FrostlSackCapacity * _scale * _scale;
+            return cap > 0f ? Math.Clamp(v.Sack / cap, 0f, 1f) : 0f;
+        }
+
+        return v.HeldBall > 0 ? 0.5f : 0f;
+    }
+
+    private float SackFill(in Visitor v) =>
+        v.Kind == VisitorKind.Frostl
+            ? Math.Clamp(v.Sack / (SnowPlayConstants.FrostlSackCapacity * _scale * _scale), 0f, 1f)
+            : 0f;
+
+    private void Footprint(ref Visitor v, float previousStep, in SurfaceSegment segment)
+    {
+        if (SnowWorld is null || v.FootprintWait > 0f)
+        {
+            v.FootprintWait = Math.Max(0f, v.FootprintWait);
+            return;
+        }
+
+        if (MathF.Floor(v.Step) <= MathF.Floor(previousStep))
+        {
+            return;
+        }
+
+        SnowField? field = SnowWorld.FieldOf(segment.Key);
+        if (field is null || field.Count == 0)
+        {
+            return;
+        }
+
+        int bin = field.BinAt(v.LocalX);
+        float taken = field.Lift(bin, field.Heights[bin] * 0.15f);
+        if (taken <= 0f)
+        {
+            return;
+        }
+
+        float each = taken * 0.5f;
+        if (bin > 0)
+        {
+            field.Add((bin - 1 + 0.5f) * field.BinWidth, each);
+        }
+        else
+        {
+            field.AddSpread(v.LocalX, each);
+        }
+
+        if (bin + 1 < field.Count)
+        {
+            field.Add((bin + 1 + 0.5f) * field.BinWidth, each);
+        }
+        else
+        {
+            field.AddSpread(v.LocalX, each);
+        }
+
+        v.FootprintWait = 0.2f;
+    }
+
+    private void DriveTask(ref Visitor v, float dt, SimulationContext context, in SurfaceSegment segment)
+    {
+        v.FootprintWait = Math.Max(0f, v.FootprintWait - dt);
+        if (v.Task == VisitorTask.Steal)
+        {
+            Steal(ref v, dt, segment);
+            return;
+        }
+
+        if (v.Task is VisitorTask.BuildSnowman or VisitorTask.BuildIgloo or VisitorTask.BuildCastle
+            or VisitorTask.BuildSnowSanta or VisitorTask.BuildSleigh or VisitorTask.BuildEffigy)
+        {
+            Build(ref v, dt, context, segment);
+        }
+    }
+
+    private void Steal(ref Visitor v, float dt, in SurfaceSegment segment)
+    {
+        if (SnowWorld is null)
+        {
+            return;
+        }
+
+        float cap = SnowPlayConstants.FrostlSackCapacity * _scale * _scale;
+        v.Scoop += dt;
+        if (v.Scoop < 0.8f)
+        {
+            return;
+        }
+
+        v.Scoop = 0f;
+        float radius = SnowPlayConstants.FrostlScoopRadius * _scale;
+        float want = SnowPlayConstants.FrostlScoop * _scale * _scale;
+        float taken = SnowWorld.Take(segment.Key, v.LocalX, radius, 12f * _scale);
+        float room = MathF.Max(0f, cap - v.Sack);
+        float keep = MathF.Min(taken, MathF.Min(want, room));
+        float extra = taken - keep;
+        v.Sack += keep;
+        if (extra > 0f)
+        {
+            SnowWorld.Deposit(segment.Key, v.LocalX, extra, spread: 1f);
+        }
+
+        if (v.Sack >= cap)
+        {
+            Begin(ref v, VisitorState.Leaving, LeaveSeconds);
+        }
+    }
+
+    private void Build(ref Visitor v, float dt, SimulationContext context, in SurfaceSegment segment)
+    {
+        if (SnowWorld is null || Bodies is null)
+        {
+            v.Task = VisitorTask.None;
+            return;
+        }
+
+        if (Bodies.SculptureCount >= SnowPlayConstants.MaxSculptures)
+        {
+            v.Task = VisitorTask.None;
+            v.Offended = false;
+            v.Flinch = 1f;
+            Begin(ref v, VisitorState.Leaving, LeaveSeconds);
+            return;
+        }
+
+        v.BuildTimer += dt;
+        if (v.BuildTimer < 2.5f)
+        {
+            return;
+        }
+
+        SculptureKind kind = v.Task switch
+        {
+            VisitorTask.BuildIgloo => SculptureKind.Igloo,
+            VisitorTask.BuildCastle => SculptureKind.Castle,
+            VisitorTask.BuildSnowSanta => SculptureKind.SnowSanta,
+            VisitorTask.BuildSleigh => SculptureKind.Sleigh,
+            VisitorTask.BuildEffigy => SculptureKind.Effigy,
+            _ => SculptureKind.Snowman,
+        };
+
+        float need = SnowPlayConstants.VolumeNeeded(kind) * _scale * _scale;
+        float taken = SnowWorld.Take(segment.Key, v.LocalX, 30f * _scale, 24f * _scale);
+        if (taken < need * 0.25f)
+        {
+            SnowWorld.Deposit(segment.Key, v.LocalX, taken, spread: 1f);
+            v.Task = VisitorTask.None;
+            v.Flinch = 1f;
+            Begin(ref v, VisitorState.Leaving, LeaveSeconds);
+            return;
+        }
+
+        float extra = taken - need;
+        if (extra > 0f)
+        {
+            SnowWorld.Deposit(segment.Key, v.LocalX, extra, spread: 1f);
+            taken = need;
+        }
+
+        bool ok = Bodies.BuildGuestSculpture(kind, segment.Key, v.LocalX, v.X, v.Y, taken, v.Kind);
+        if (!ok)
+        {
+            SnowWorld.Deposit(segment.Key, v.LocalX, taken, spread: 1f);
+        }
+
+        v.Task = VisitorTask.None;
+        v.Hop = 1f;
+        Begin(ref v, VisitorState.Idle, 1.5f);
+        _ = context;
+    }
+
+    private void SpillSack(ref Visitor v, float share, SimulationContext context)
+    {
+        if (SnowWorld is null || v.Sack <= 0f)
+        {
+            return;
+        }
+
+        float spill = v.Sack * Math.Clamp(share, 0f, 1f);
+        v.Sack -= spill;
+        Vector2 at = new(v.X, v.Y);
+        if (Bodies is not null)
+        {
+            Bodies.DropSack(at, new Vector2(v.Vx, v.Vy), spill);
+        }
+        else
+        {
+            SnowWorld.SpawnClumps(at, new Vector2(_random.NextFloat(-40f, 40f), -40f) * _scale, spill * 0.5f, v.Surface.OwnerId);
+            SnowWorld.Deposit(v.Surface, v.LocalX, spill * 0.5f, spread: 1f);
+        }
+
+        _ = context;
+    }
+
+    private void DropCarried(ref Visitor v)
+    {
+        if (v.HeldBall > 0 && Bodies is not null)
+        {
+            Bodies.ReleaseHeld(throwIt: false, new Vector2(v.Vx, v.Vy));
+            v.HeldBall = -1;
+        }
+
+        if (v.Kind == VisitorKind.Frostl && v.Sack > 0f && Bodies is not null)
+        {
+            Bodies.DropSack(new Vector2(v.X, v.Y), new Vector2(v.Vx, v.Vy), v.Sack);
+            v.Sack = 0f;
+        }
+    }
+
+    private bool HopOffOnJerk(ref Visitor v, in SurfaceSegment segment, SimulationContext context)
+    {
+        if (segment.Key.Edge != SurfaceEdge.Top)
+        {
+            return false;
+        }
+
+        long id = segment.Key.OwnerId;
+        float x = 0f;
+        foreach (TrackedWindow window in context.Windows.Windows)
+        {
+            if (window.Id == id)
+            {
+                x = window.Bounds.Left;
+                break;
+            }
+        }
+
+        if (v.JerkWindow != id)
+        {
+            v.JerkWindow = id;
+            v.AnchorX = x;
+            v.AnchorVx = 0f;
+            return false;
+        }
+
+        float dt = 1f / 60f;
+        float vx = (x - v.AnchorX) / dt;
+        float jerk = vx - v.AnchorVx;
+        v.AnchorX = x;
+        v.AnchorVx = vx;
+        if (MathF.Abs(jerk) > SnowPlayConstants.JerkThreshold * _scale)
+        {
+            DropCarried(ref v);
+            Launch(ref v, new Vector2(vx * 0.5f, -80f * _scale));
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ReturnThrow(ref Visitor v, SimulationContext context)
+    {
+        if (SnowWorld is null || Bodies is null)
+        {
+            return;
+        }
+
+        float r = 6f * _scale;
+        float taken = SnowWorld.Take(v.Surface, v.LocalX, r, r);
+        if (taken <= 0f)
+        {
+            v.Offended = true;
+            return;
+        }
+
+        float radius = MathF.Sqrt(taken / MathF.PI);
+        Vector2 target = Aim.LengthSquared() > 1f ? Aim : new Vector2(v.X + (v.Facing * 80f * _scale), v.Y);
+        float distance = Vector2.Distance(new Vector2(v.X, v.Y), target);
+        float reach = JumpReach * _scale;
+        float time = 0.45f + (distance / (3f * MathF.Max(reach, 1f)));
+        float g = Gravity * _scale;
+        var velocity = new Vector2((target.X - v.X) / time, (target.Y - v.Y - (0.5f * g * time * time)) / time);
+        Bodies.SpawnBall(new Vector2(v.X, v.Y - HeightOf(v.Kind) * 0.5f), velocity, radius, v.Surface.OwnerId, user: false);
+        _ = context;
+    }
+
+    private void BookSacks()
+    {
+        if (SnowWorld is null)
+        {
+            return;
+        }
+
+        float held = 0f;
+        for (int i = 0; i < _count; i++)
+        {
+            if (_visitors[i].Kind == VisitorKind.Frostl)
+            {
+                held += _visitors[i].Sack;
+            }
+        }
+
+        // Props already booked by SnowBodySystem (runs first). Add what Frostl still carries.
+        SnowWorld.Ledger.SackVolume += held;
     }
 
     private struct Visitor
@@ -791,5 +1214,18 @@ public sealed class VisitorSystem : IEffectSystem
         public float Hop;
         public float Scale;
         public bool Offended;
+        public VisitorTask Task;
+        public float Sink;
+        public float Sack;
+        public float Scoop;
+        public float Flinch;
+        public float ThrowCooldown;
+        public float ThrowIn;
+        public float FootprintWait;
+        public int HeldBall;
+        public float BuildTimer;
+        public long JerkWindow;
+        public float AnchorX;
+        public float AnchorVx;
     }
 }
