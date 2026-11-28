@@ -1,0 +1,11 @@
+{
+  "name": "snowman",
+  "seed": 15,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 80, "y": 120, "width": 480, "height": 200 }
+  ],
+  "effects": { "snowFill": 28, "snowFrozen": true, "buildSnowman": true },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 0.5 ]
+}

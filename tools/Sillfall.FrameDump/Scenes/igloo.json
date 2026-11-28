@@ -1,0 +1,11 @@
+{
+  "name": "igloo",
+  "seed": 17,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 60, "y": 80, "width": 240, "height": 160 }
+  ],
+  "effects": { "snowFill": 30, "snowFrozen": true, "sculpture": "Igloo" },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 0.4 ]
+}

@@ -8,6 +8,8 @@ using Sillfall.Core.Effects;
 using Sillfall.Core.Geometry;
 using Sillfall.Core.Overlay;
 using Sillfall.Core.Rendering;
+using Sillfall.Core.SnowPlay;
+using Sillfall.Core.Visitors;
 using Sillfall.Render;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -28,6 +30,10 @@ internal sealed class SandboxWindow : IDisposable
     private readonly TestDropsEffect _drops = new() { Intensity = 1f };
     private readonly Core.Effects.Rain.RainEffect _rain = new(seed: 3);
     private readonly Core.Effects.Snow.SnowEffect _snow = new(seed: 3);
+    private readonly SnowBodySystem _snowBodies = new(3);
+    private readonly SnowPlayController _snowPlay = new();
+    private readonly VisitorSystem _visitors = new(3);
+    private readonly SnowGuestPlanner _planner = new(3);
     private readonly Core.Effects.Leaves.LeafEffect _leaves = new(seed: 3);
     private readonly Core.Effects.Fog.FogEffect _fog = new(seed: 3);
     private readonly Core.Effects.Sun.SunEffect _sun = new(seed: 3);
@@ -68,7 +74,15 @@ internal sealed class SandboxWindow : IDisposable
         _engine.Add(_drops);
         _engine.Add(_rain);
         _engine.Add(_snow);
+        _snowBodies.SnowWorld = _snow;
+        _snowBodies.Visitors = _visitors;
+        _visitors.SnowWorld = _snow;
+        _visitors.Bodies = _snowBodies;
+        _snowPlay.Bodies = _snowBodies;
+        _snowPlay.SnowWorld = _snow;
+        _engine.Add(_snowBodies);
         _engine.Add(_leaves);
+        _engine.Add(_visitors);
         _debugCursor = CursorDebugMarkers.IsEnabledByEnvironment();
         _window = CreateWindow();
 
@@ -148,6 +162,18 @@ internal sealed class SandboxWindow : IDisposable
             {
                 _scene.AddOccluder(occluder);
             }
+
+            foreach (VisitorPose visitor in _engine.Frame.Visitors)
+            {
+                _scene.AddVisitor(visitor);
+            }
+
+            foreach (SculpturePose sculpture in _engine.Frame.Sculptures)
+            {
+                _scene.AddSculpture(sculpture);
+            }
+
+            _scene.Box = _engine.Frame.Box;
 
             var frame = new OverlayFrame(
                 OverlayContent.None,
@@ -256,6 +282,29 @@ internal sealed class SandboxWindow : IDisposable
             case VIRTUAL_KEY.VK_F:
                 _fillSnow = true;
                 break;
+            case VIRTUAL_KEY.VK_1:
+                _visitors.Spawn(VisitorKind.Frostl, _engine.Context, VisitorTask.Steal);
+                break;
+            case VIRTUAL_KEY.VK_2:
+                _visitors.Spawn(VisitorKind.Tuck, _engine.Context, VisitorTask.BuildSnowman);
+                break;
+            case VIRTUAL_KEY.VK_3:
+                _visitors.Spawn(VisitorKind.Brockel, _engine.Context, VisitorTask.BuildIgloo);
+                break;
+            case VIRTUAL_KEY.VK_4:
+                _planner.Today = new DateOnly(2026, 12, 15);
+                _visitors.Spawn(VisitorKind.Nordwin, _engine.Context, VisitorTask.BuildSnowSanta);
+                break;
+            case VIRTUAL_KEY.VK_5:
+                _snowPlay.SnowEnabled = true;
+                _snowPlay.Toggle(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                break;
+            case VIRTUAL_KEY.VK_6:
+                _planner.Today = _planner.Today.Month == 12 ? new DateOnly(2026, 11, 30) : new DateOnly(2026, 12, 1);
+                break;
+            case VIRTUAL_KEY.VK_M:
+                _snowBodies.BuildSnowmanOnLargestPile(_engine.Context, out _);
+                break;
             case VIRTUAL_KEY.VK_L:
                 _leaves.Settings = new EffectSettings { Intensity = _leaves.Settings.Intensity > 0 ? 0f : 0.7f };
                 break;
@@ -302,7 +351,7 @@ internal sealed class SandboxWindow : IDisposable
     private void UpdateTitle()
     {
         static string OnOff(bool on) => on ? "on" : "off";
-        string title = $"{AppInfo.Name} Sandbox  |  drops {OnOff(_drops.Intensity > 0)}  |  rain {OnOff(_rain.Settings.Intensity > 0)}  |  snow {OnOff(_snow.Settings.Intensity > 0)}  |  leaves {OnOff(_leaves.Settings.Intensity > 0)}  |  fog {OnOff(_fog.Settings.Intensity > 0)}  |  sun {OnOff(_sun.Settings.Intensity > 0)}  |  grass {OnOff(_grass.Settings.Intensity > 0)}  |  surfaces {OnOff(_showSurfaces)}  |  wind {_engine.Context.Wind.Base.X:0} px/s  |  D R W F L K G U H S N Del Left Right Esc";
+        string title = $"{AppInfo.Name} Sandbox  |  drops {OnOff(_drops.Intensity > 0)}  |  rain {OnOff(_rain.Settings.Intensity > 0)}  |  snow {OnOff(_snow.Settings.Intensity > 0)}  |  leaves {OnOff(_leaves.Settings.Intensity > 0)}  |  fog {OnOff(_fog.Settings.Intensity > 0)}  |  sun {OnOff(_sun.Settings.Intensity > 0)}  |  grass {OnOff(_grass.Settings.Intensity > 0)}  |  surfaces {OnOff(_showSurfaces)}  |  wind {_engine.Context.Wind.Base.X:0} px/s  |  D R W F L K G U H S N 1-6 M Del Left Right Esc";
         PInvoke.SetWindowText(_window, title);
     }
 

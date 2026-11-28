@@ -1,0 +1,11 @@
+{
+  "name": "snow-santa",
+  "seed": 18,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 120, "y": 110, "width": 400, "height": 200 }
+  ],
+  "effects": { "snowFill": 28, "snowFrozen": true, "sculpture": "SnowSanta" },
+  "wind": { "x": 0, "gustiness": 0.0 },
+  "captures": [ 0.4 ]
+}

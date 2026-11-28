@@ -141,6 +141,10 @@ Eight original characters (SVG → Direct2D). State machine in Core. Optional in
 Keyboard / Narrator collect path. Local album under `%LOCALAPPDATA%\Sillfall\collection.json`. Share cards via D2D.
 Leaderboards: not in v1.
 
+Snow play (ADR-0020): snow guests Frostl, Bröckel and Nordwin (December only) steal or build when enough snow
+lies. The user can enter snow mode (Ctrl+Alt+S, 60 s idle) to roll, stack, throw and crumble snowballs.
+Sculptures ride with their window, melt, and break when it is shaken or closed. Mass stays in `SnowLedger`.
+
 ---
 
 ## 7. UI
@@ -198,8 +202,9 @@ XAudio2 mastering + category submixes. Procedural rain. Default: muted.
 | **M12** | A11y & localization | M | Narrator, HC, reduced motion, EN/DE `.resw` | No critical a11y findings |
 | **M13** | Hardening | M | Fullscreen/lock/RDP/Start, crash logs, soak | Soak + budgets on reference hardware |
 | **M14** | Release | M | MSIX x64/ARM64, Store listing, privacy policy, winget, signing, trademark check | Store certification |
+| **M15** | Snow play | L | Snow guests, sculptures, snow mode (Ctrl+Alt+S) | Ledger soak green, snow mode without click-through regression, checklist M15 |
 
-**Current:** M14 in code (ADR-0017). Open: name reservation, store certification and winget (checklist M14), plus the manual checklists on real Windows.
+**Current:** M15 in progress (ADR-0020). M14 remains in tree (ADR-0017): name reservation, store certification and winget are still open, plus the manual checklists on real Windows.
 
 ---
 
