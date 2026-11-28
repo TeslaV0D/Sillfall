@@ -12,6 +12,9 @@ namespace Sillfall.Core.Surfaces;
 /// <list type="bullet">
 /// <item>A top edge is visible where neither its row nor the row above it is covered by a higher window.
 /// A higher window that sits directly on the edge leaves no room to pile anything up.</item>
+/// <item>A top edge is also not free where any window (any z-order) has its bottom in
+/// <c>[row - SeamGap, row]</c> and overlaps horizontally. That covers snap seams and focus changes
+/// that reorder docked windows. <c>SeamGap</c> is 6 px times the monitor scale factor.</item>
 /// <item>A top edge on the upper border of a monitor (maximized window) has no room above it and is dropped.</item>
 /// <item>Side surfaces are the columns just outside the window, from its top to its bottom.</item>
 /// <item>The floor of a monitor is the bottom of its work area (the top of a bottom taskbar), hidden where a window reaches it.</item>
@@ -22,6 +25,9 @@ namespace Sillfall.Core.Surfaces;
 /// </summary>
 public sealed class SurfaceExtractor
 {
+    /// <summary>Base seam gap in device-independent pixels at 100 % scaling. Estimate (snow v3).</summary>
+    public const float SeamGapDip = 6f;
+
     private readonly List<Interval> _visible = new(32);
     private readonly List<Interval> _scratch = new(32);
 
@@ -44,7 +50,7 @@ public sealed class SurfaceExtractor
             }
 
             ReadOnlySpan<TrackedWindow> above = all[..index];
-            AddTopEdge(window, above, monitors, output);
+            AddTopEdge(window, above, all, monitors, output);
             AddSide(window, SurfaceEdge.Left, window.Bounds.Left - 1, above, monitors, output);
             AddSide(window, SurfaceEdge.Right, window.Bounds.Right, above, monitors, output);
         }
@@ -55,7 +61,12 @@ public sealed class SurfaceExtractor
         }
     }
 
-    private void AddTopEdge(in TrackedWindow window, ReadOnlySpan<TrackedWindow> above, IReadOnlyList<MonitorInfo> monitors, SurfaceSet output)
+    private void AddTopEdge(
+        in TrackedWindow window,
+        ReadOnlySpan<TrackedWindow> above,
+        ReadOnlySpan<TrackedWindow> all,
+        IReadOnlyList<MonitorInfo> monitors,
+        SurfaceSet output)
     {
         PixelRect bounds = window.Bounds;
         int row = bounds.Top;
@@ -63,7 +74,8 @@ public sealed class SurfaceExtractor
 
         for (int monitorIndex = 0; monitorIndex < monitors.Count; monitorIndex++)
         {
-            PixelRect monitor = monitors[monitorIndex].Bounds;
+            MonitorInfo monitorInfo = monitors[monitorIndex];
+            PixelRect monitor = monitorInfo.Bounds;
 
             // The edge row must be on this monitor, with at least one row of room above it.
             if (row <= monitor.Top || row >= monitor.Bottom)
@@ -82,6 +94,24 @@ public sealed class SurfaceExtractor
                 if (higher.Bounds.Top <= row && higher.Bounds.Bottom >= row)
                 {
                     Subtract(higher.Bounds.Left, higher.Bounds.Right);
+                }
+            }
+
+            // Any window whose bottom sits in the seam above this edge hides it, regardless of z-order.
+            // That covers snap gaps and focus changes that put the sitting window below this one in z.
+            int seamGap = Math.Max(1, (int)MathF.Round(SeamGapDip * monitorInfo.ScaleFactor));
+            int seamTop = row - seamGap;
+            foreach (TrackedWindow other in all)
+            {
+                if (other.Id == window.Id)
+                {
+                    continue;
+                }
+
+                int bottom = other.Bounds.Bottom;
+                if (bottom >= seamTop && bottom <= row)
+                {
+                    Subtract(other.Bounds.Left, other.Bounds.Right);
                 }
             }
 
