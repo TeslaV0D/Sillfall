@@ -163,6 +163,51 @@ public class SnowEffectTests
     }
 
     [Fact]
+    public void DraggingABrowserByItsTab_JumpThenDrag_KeepsTheSnowOnTheWindow()
+    {
+        // Chromium browsers start a tab drag with the window jumping to the pointer in one step, then follow it.
+        // Before the fix the jump counted as a snap: all snow was dumped as clumps at the old place, where other
+        // windows usually hide falling snow, so it simply vanished.
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Fill(engine.Context, 12f);
+        snow.Frozen = true;
+        float before = snow.PileOf(s_window.Id)!.Volume;
+
+        engine.SetWindows(WindowSnapshot.Of(0.5, s_window with { Bounds = PixelRect.FromSize(700, 360, 1000, 500) }));
+        engine.Advance(FrameTime);
+        for (int i = 1; i <= 30; i++)
+        {
+            engine.SetWindows(WindowSnapshot.Of(0.5 + (i * FrameTime), s_window with { Bounds = PixelRect.FromSize(700 + (4 * i), 360, 1000, 500) }));
+            engine.Advance(FrameTime);
+        }
+
+        snow.PileOf(s_window.Id)!.Volume.Should().BeGreaterThan(before * 0.8f, "a window that is carried takes its snow along");
+    }
+
+    [Fact]
+    public void DraggingWithJitteryPositions_KeepsTheSnowAndNothingIsFlungAway()
+    {
+        // Positions that wobble by a few pixels between samples (custom frames, irregular updates) give huge
+        // acceleration spikes. Snow must not be shot off the screen by them.
+        (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);
+        snow.Fill(engine.Context, 12f);
+        snow.Frozen = true;
+        float before = snow.PileOf(s_window.Id)!.Volume;
+
+        float fastest = 0f;
+        for (int i = 1; i <= 60; i++)
+        {
+            int wobble = (i % 2 == 0) ? 7 : -7;
+            engine.SetWindows(WindowSnapshot.Of(i * FrameTime, s_window with { Bounds = PixelRect.FromSize(400 + (5 * i) + wobble, 300, 1000, 500) }));
+            engine.Advance(FrameTime);
+            fastest = MathF.Max(fastest, snow.FastestClumpSpeed);
+        }
+
+        snow.PileOf(s_window.Id)!.Volume.Should().BeGreaterThan(before * 0.6f);
+        fastest.Should().BeLessThan(2000f, "snow that slides off falls in sight, it is not shot off the screen");
+    }
+
+    [Fact]
     public void ResizingTheWindow_ResamplesItsSnow()
     {
         (SimulationEngine engine, SnowEffect snow) = Create(intensity: 0f);

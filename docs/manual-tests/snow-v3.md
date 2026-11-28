@@ -30,7 +30,8 @@ green; FrameDump candidates come from the CI `previews` artifact — do not comm
 - [ ] Hard start / stop: snow slides and trickles off, not all at once.
 - [ ] Yank the window down: snow lifts and can land back when it stops.
 - [ ] Resize from the right: snow stays put; overflow drops past the new edge.
-- [ ] Snap / Win+Arrow: snow is left behind as clumps at the old place.
+- [ ] Snap / Win+Arrow with a size change (maximize, restore): snow is left behind as clumps at the old place.
+- [ ] Drag a browser by a tab (it jumps to the pointer first): the snow goes along and slides or falls off in sight, it never vanishes.
 
 ## Performance
 
