@@ -71,10 +71,10 @@ aber nicht ausgeschlossen. Wahrscheinliche Ursachen, in dieser Reihenfolge:
   120 px/s), also genau dort, wo der Versatz am größten ist.
 - **H2 Wolke statt Punkt:** Die Flocken bekommen `0,55·v` in Bewegungsrichtung und `dir·0,15·v` nach außen. Die
   sichtbare Störung (leere Zone, Wirbel) liegt dadurch vor und neben dem Zeiger, nicht darunter.
-- **H3 Skalierung:** Radius mit `PixelScale` des Primärmonitors, siehe 1.2.
-- **H4 Mehrmonitor-Ursprung:** DesktopBounds mit negativen Koordinaten (Monitor links vom Primärmonitor). Alle
-  Effekte rechnen in Desktop-Koordinaten, Sprites werden pro Overlay verschoben. Nur prüfen, wenn Phase 0 einen
-  konstanten Versatz zeigt.
+- **H3 Skalierung:** Radius mit `PixelScale` des Primärmonitors, siehe 1.2. (Beim Maintainer ausgeschlossen: beide Monitore 100 %, siehe 1.4.)
+- **H4 Mehrmonitor-Ursprung:** DesktopBounds mit negativen Koordinaten (Monitor links oder über dem Primärmonitor).
+  Alle Effekte rechnen in Desktop-Koordinaten, Sprites werden pro Overlay verschoben. **Beim Maintainer wahrscheinlich**
+  (Querformat 2560 × 1440 plus Hochformat 1080 × 1920, siehe 1.4): in Phase 0 zuerst prüfen.
 
 ### 1.4 Beobachtung aus dem Screenshot des Maintainers (nachgereicht)
 
@@ -92,13 +92,31 @@ Einordnung (aus dem Bild allein nicht zu beweisen, aber stimmig mit 1.1 bis 1.3)
 - Ein **Latenz-Versatz (H1)** lässt sich auf einem Standbild nicht erkennen. Phase 0 muss ihn mit dem Marker und
   einer schnellen Bewegung messen.
 
-**Der Maintainer testet mit zwei Monitoren.** Damit steigen die Prioritäten von **H3** (Skalierung des Monitors unter
-dem Zeiger, nicht des Primärmonitors) und **H4** (Ursprung der Desktop-Koordinaten, ein Monitor links oder über dem
-Primärmonitor hat negative Koordinaten). Phase 0 muss deshalb **auf beiden Monitoren** geprüft werden, mit
-unterschiedlicher Skalierung wenn möglich, und die Ergebnisse (Primär/Zweitmonitor, Skalierung, Versatz) kommen in
-den PR. Baue dafür in Phase 0 zusätzlich zum Fadenkreuz einen Text-freien Hinweis ein: Der Ring für den Wirkbereich
-wird in **Desktop-Pixeln** gezeichnet. Stimmt der Ring-Radius auf einem Monitor nicht mit dem erwarteten Handmaß
-überein, ist H3 bestätigt.
+**Der Maintainer testet mit zwei Monitoren, beide auf 100 % Skalierung:** ein Monitor 2560 × 1440 (Querformat) und
+ein Monitor 1080 × 1920 (**Hochformat**). Welcher davon der Primärmonitor ist und wie sie angeordnet sind, ist offen
+(der Screenshot zeigt ein Fenster ohne erkennbaren Monitor). Folgen:
+
+- **H3 (unterschiedliche Skalierung) ist damit ausgeschlossen.** `CursorScale` aus 3.1 bleibt trotzdem drin, weil es
+  korrekt und billig ist, ist aber **nicht** die Ursache. Erwarte davon keine Besserung.
+- **H4 (Desktop-Koordinaten) ist jetzt der Hauptverdächtige neben H1.** Ein Hochformatmonitor ragt typischerweise
+  über oder unter den Querformatmonitor hinaus. Dann hat `DesktopBounds` einen **negativen oder verschobenen
+  Ursprung** (z. B. `Top = -480`), und `DesktopBounds.Height` ist die Höhe der Vereinigung (1920 und mehr), nicht die
+  des Monitors. Prüfe gezielt jede Stelle im Schneeeffekt und im Overlay, die annimmt, der Ursprung sei (0, 0) oder
+  alle Monitore seien gleich hoch:
+  - Wohin werden Sprites pro Overlay-Fenster verschoben (Monitorursprung abziehen)? Stimmt das für den Monitor
+    mit negativem Ursprung?
+  - Spawn und Verschwinden der Flocken (`desktop.Top`, `desktop.Bottom`) bei unterschiedlich hohen Monitoren: Fallen
+    Flocken auf dem Querformatmonitor durch Bereiche, in denen gar kein Monitor liegt, und werden sie dort
+    mitgezählt, gebürstet oder gelandet?
+  - Wird der Zeiger irgendwo in Monitor- statt Desktop-Koordinaten verglichen?
+- Der Hochformatmonitor kann auch eine **andere Bildwiederholrate oder Latenz** haben. Miss H1 daher auch pro Monitor.
+
+Phase 0 muss deshalb **auf beiden Monitoren** geprüft werden, getrennt nach Primär- und Zweitmonitor, und die
+Ergebnisse (welcher Monitor, Anordnung, Versatz in px bei langsamer und bei schneller Bewegung) kommen in den PR. Der
+Debug-Ring für den Wirkbereich wird in **Desktop-Pixeln** gezeichnet und sollte beim Überfahren der Monitorgrenze
+sichtbar mitlaufen. Springt er oder verschiebt sich sein Mittelpunkt gegenüber dem Fadenkreuz, ist H4 bestätigt.
+Zusätzlich ein Core-Test mit **negativem Ursprung** (Monitor bei x = -1080, y = -480): `Wake_*` und `Brush_*` müssen
+dort dasselbe Verhalten zeigen wie am Ursprung (0, 0).
 
 ---
 
