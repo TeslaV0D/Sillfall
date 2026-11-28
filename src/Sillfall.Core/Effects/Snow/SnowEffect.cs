@@ -81,20 +81,29 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Vertical gust strength in px/s at 100 % (estimate).</summary>
     private const float GustLiftStrength = 25f;
 
-    /// <summary>Cursor reach in pixels at 100 % (estimate; flakes are light so larger than leaves).</summary>
-    public const float CursorReach = 120f;
+    /// <summary>Cursor wake reach in pixels at 100 % (snow v2.1 estimate; uses <see cref="SimulationContext.CursorScale"/>).</summary>
+    public const float CursorReach = 56f;
+
+    /// <summary>Brush capsule half-width in pixels at 100 % (snow v2.1 estimate; independent of <see cref="CursorReach"/>).</summary>
+    public const float BrushRadius = 40f;
 
     /// <summary>Cursor speed (px/s at 100 %) below which the cursor does nothing (estimate).</summary>
     private const float CursorMinSpeed = 120f;
 
-    /// <summary>Cursor speed (px/s at 100 %) at which the wake is at full strength (estimate).</summary>
-    private const float CursorFullSpeed = 1200f;
+    /// <summary>Cursor speed (px/s at 100 %) at which the wake is at full strength (snow v2.1 estimate).</summary>
+    private const float CursorFullSpeed = 900f;
 
-    /// <summary>Share of the cursor velocity a flake takes over at full strength (estimate).</summary>
-    private const float CursorCoupling = 0.55f;
+    /// <summary>Share of the cursor velocity a flake takes over at full strength (snow v2.1 estimate).</summary>
+    private const float CursorCoupling = 0.35f;
 
-    /// <summary>Sideways wake (vortex) share of the cursor speed (estimate).</summary>
-    private const float CursorSwirl = 0.35f;
+    /// <summary>Sideways wake (vortex) share of the cursor speed (snow v2.1 estimate).</summary>
+    private const float CursorSwirl = 0.18f;
+
+    /// <summary>Outward push share of the cursor speed (snow v2.1 estimate).</summary>
+    private const float CursorOutward = 0.06f;
+
+    /// <summary>Cap on wake target speed in px/s at 100 % cursor scale (snow v2.1 estimate).</summary>
+    public const float MaxWakeSpeed = 380f;
 
     /// <summary>How fast flakes approach the cursor wake target, 1/s (estimate ≈ 70 ms at w = 1).</summary>
     private const float CursorGain = 14f;
@@ -105,11 +114,23 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Most powder particles spawned from brushing in one step.</summary>
     private const int MaxPowderPerStep = 24;
 
-    /// <summary>How fast brushing lifts pile height, 1/s (estimate).</summary>
-    private const float BrushRate = 3.5f;
+    /// <summary>How fast brushing lifts pile height, 1/s (snow v2.1 estimate).</summary>
+    private const float BrushRate = 14f;
 
     /// <summary>Thin layer left after brushing, in px at 100 % (estimate).</summary>
     private const float BrushFloor = 0.4f;
+
+    /// <summary>Air drag for volume-carrying brush powder, 1/s (snow v2.1 estimate).</summary>
+    private const float PowderVolumeDrag = 1.2f;
+
+    /// <summary>Air drag for decoration powder and legacy soft puffs, 1/s.</summary>
+    private const float PowderDecorationDrag = 4f;
+
+    /// <summary>Safety lifetime for spindrift volume powder before it is booked as blown away (seconds).</summary>
+    private const float SpindriftMaxLife = 6f;
+
+    /// <summary>Minimum sideways launch speed for brushed volume powder, px/s at 100 % (snow v2.1 estimate).</summary>
+    private const float BrushMinSideSpeed = 220f;
 
     /// <summary>|wind.X| in px/s at 100 % below which spindrift does nothing (estimate).</summary>
     private const float SpindriftWindThreshold = 110f;
@@ -169,8 +190,25 @@ public sealed class SnowEffect : IEffectSystem
     private readonly float[] _powderLife = new float[MaxPowder];
     private readonly float[] _powderSize = new float[MaxPowder];
     private readonly long[] _powderHome = new long[MaxPowder];
+
+    /// <summary>Row a volume-carrying brush powder must pass before it can land (home lock), like clumps.</summary>
+    private readonly float[] _powderFloor = new float[MaxPowder];
+
+    /// <summary>
+    /// Whether this powder may land back on its home surface. Brush powder is locked out; spindrift is not.
+    /// </summary>
+    private readonly bool[] _powderHomeLocked = new bool[MaxPowder];
     private int _powder;
     private int _powderSpawnedThisStep;
+
+    /// <summary>Volume lifted by the brush that still needs a volume-carrying powder particle (square pixels).</summary>
+    private float _brushVolumeDebt;
+
+    private float _brushDebtX;
+    private float _brushDebtY;
+    private float _brushDebtFloor;
+    private long _brushDebtHome = WindowOcclusion.NoHome;
+    private float _brushDebtPileMid;
 
     public SnowEffect(ulong seed = 1)
     {
@@ -213,7 +251,13 @@ public sealed class SnowEffect : IEffectSystem
         }
     }
 
-    /// <summary>Snow volume that expired in the air as powder (blown away), in square pixels. For mass-balance tests.</summary>
+    /// <summary>Volume one brush powder particle carries at the current pixel scale, in square pixels.</summary>
+    public float PowderPieceVolume => 3f * _scale * _scale;
+
+    /// <summary>Brush volume waiting for a powder particle (square pixels). Counts toward mass balance.</summary>
+    public float BrushVolumeDebt => _brushVolumeDebt;
+
+    /// <summary>Snow volume that left the screen or timed out as spindrift, in square pixels. For mass-balance tests.</summary>
     public float BlownAwayVolume { get; private set; }
 
     /// <summary>Mean horizontal flake velocity in px/s. For inertia / gust tests.</summary>
@@ -242,11 +286,20 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Flake X positions for tests.</summary>
     internal ReadOnlySpan<float> FlakeX => _flakeX.AsSpan(0, _flakes);
 
+    /// <summary>Flake Y positions for tests.</summary>
+    internal ReadOnlySpan<float> FlakeY => _flakeY.AsSpan(0, _flakes);
+
     /// <summary>Flake depths for tests.</summary>
     internal ReadOnlySpan<float> FlakeZ => _flakeZ.AsSpan(0, _flakes);
 
     /// <summary>Powder volumes for tests.</summary>
     internal ReadOnlySpan<float> PowderVolumes => _powderVolume.AsSpan(0, _powder);
+
+    /// <summary>Powder horizontal velocities for tests.</summary>
+    internal ReadOnlySpan<float> PowderVx => _powderVx.AsSpan(0, _powder);
+
+    /// <summary>Powder remaining lifetimes for tests.</summary>
+    internal ReadOnlySpan<float> PowderLife => _powderLife.AsSpan(0, _powder);
 
     /// <summary>Volume of all clumps in the air, in square pixels.</summary>
     public float FallingVolume
@@ -277,6 +330,7 @@ public sealed class SnowEffect : IEffectSystem
     {
         ArgumentNullException.ThrowIfNull(context);
         _scale = context.PixelScale;
+        _brushVolumeDebt = 0f;
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
             if (segment.IsHorizontal && FieldFor(segment, context) is { } field)
@@ -297,6 +351,12 @@ public sealed class SnowEffect : IEffectSystem
         if (cursorPower > 0f)
         {
             BrushPiles(dt, context, cursorPower);
+        }
+        else if (_brushVolumeDebt > 0f)
+        {
+            // Finish emitting powder for volume already lifted once the pointer slows down.
+            float piece = PowderPieceVolume;
+            SpawnBrushDebt(context.CursorVelocity, context.CursorScale, piece, maxDebt: 20f * piece);
         }
 
         SimulateFlakes(dt, context);
@@ -377,8 +437,22 @@ public sealed class SnowEffect : IEffectSystem
     private static float CursorPower(SimulationContext context)
     {
         float speed = context.CursorVelocity.Length();
-        float scale = context.PixelScale;
+        float scale = context.CursorScale;
         return Smoothstep(CursorMinSpeed * scale, CursorFullSpeed * scale, speed);
+    }
+
+    /// <summary>Squared distance from point (<paramref name="px"/>, <paramref name="py"/>) to segment AB.</summary>
+    private static float DistanceToSegmentSquared(float px, float py, float ax, float ay, float bx, float by)
+    {
+        float abx = bx - ax;
+        float aby = by - ay;
+        float apx = px - ax;
+        float apy = py - ay;
+        float abLenSq = (abx * abx) + (aby * aby);
+        float t = abLenSq > 1e-12f ? Math.Clamp(((apx * abx) + (apy * aby)) / abLenSq, 0f, 1f) : 0f;
+        float dx = px - (ax + (abx * t));
+        float dy = py - (ay + (aby * t));
+        return (dx * dx) + (dy * dy);
     }
 
     /// <summary>A cheap, stable hash in [0, 1) for sparkles.</summary>
@@ -539,8 +613,10 @@ public sealed class SnowEffect : IEffectSystem
                         new Vector2(_random.NextFloat(-40f, 40f), _random.NextFloat(-80f, -20f)) * _scale,
                         volume: 0f,
                         life: _random.NextFloat(0.25f, 0.5f),
-                        size: _random.NextFloat(0.6f, 1.0f),
-                        home: WindowOcclusion.NoHome);
+                        size: _random.NextFloat(0.6f, 1.0f) * _scale,
+                        home: WindowOcclusion.NoHome,
+                        floor: 0f,
+                        homeLocked: false);
                 }
 
                 RemoveFlake(i);
@@ -616,6 +692,7 @@ public sealed class SnowEffect : IEffectSystem
             _clumpY[i] = nextY;
             if (nextY > bottom)
             {
+                BlownAwayVolume += _clumpVolume[i];
                 RemoveClump(i);
                 continue;
             }
@@ -669,9 +746,10 @@ public sealed class SnowEffect : IEffectSystem
                 }
             }
 
-            // The floor's ends are monitor edges: snow pushed over them is simply gone.
+            // The floor's ends are monitor edges: snow pushed over them leaves the desktop.
             if (isFloor)
             {
+                BlownAwayVolume += field.LeftShed + field.RightShed;
                 field.LeftShed = 0f;
                 field.RightShed = 0f;
                 continue;
@@ -874,6 +952,8 @@ public sealed class SnowEffect : IEffectSystem
         _powderLife[i] = _powderLife[last];
         _powderSize[i] = _powderSize[last];
         _powderHome[i] = _powderHome[last];
+        _powderFloor[i] = _powderFloor[last];
+        _powderHomeLocked[i] = _powderHomeLocked[last];
     }
 
     /// <summary>Decoration puff when a clump lands. Volume is always 0 so mass balance is untouched.</summary>
@@ -890,12 +970,14 @@ public sealed class SnowEffect : IEffectSystem
                 new Vector2(MathF.Cos(angle) * speed, MathF.Sin(angle) * speed),
                 volume: 0f,
                 life: _random.NextFloat(0.35f, 0.7f),
-                size: _random.NextFloat(0.8f, 1.4f),
-                home: WindowOcclusion.NoHome);
+                size: _random.NextFloat(0.8f, 1.4f) * _scale,
+                home: WindowOcclusion.NoHome,
+                floor: 0f,
+                homeLocked: false);
         }
     }
 
-    private bool SpawnPowder(float x, float y, Vector2 velocity, float volume, float life, float size, long home)
+    private bool SpawnPowder(float x, float y, Vector2 velocity, float volume, float life, float size, long home, float floor, bool homeLocked)
     {
         if (_powder >= MaxPowder)
         {
@@ -911,6 +993,8 @@ public sealed class SnowEffect : IEffectSystem
         _powderLife[i] = life;
         _powderSize[i] = size;
         _powderHome[i] = home;
+        _powderFloor[i] = floor;
+        _powderHomeLocked[i] = homeLocked;
         return true;
     }
 
@@ -921,22 +1005,22 @@ public sealed class SnowEffect : IEffectSystem
             return;
         }
 
-        Vector2 cursor = context.Cursor;
+        Vector2 cursor = context.CursorPredicted;
         Vector2 velocity = context.CursorVelocity;
         float speed = velocity.Length();
-        float radius = CursorReach * _scale;
-        ApplyWakeToFlakes(dt, cursor, velocity, speed, radius, power, strength: 1f);
-        ApplyWakeToClumps(dt, cursor, velocity, speed, radius, power, strength: 0.4f);
-        ApplyWakeToPowder(dt, cursor, velocity, speed, radius, power, strength: 1f);
+        float radius = CursorReach * context.CursorScale;
+        ApplyWakeToFlakes(dt, cursor, velocity, speed, radius, power, strength: 1f, context.CursorScale);
+        ApplyWakeToClumps(dt, cursor, velocity, speed, radius, power, strength: 0.4f, context.CursorScale);
+        ApplyWakeToPowder(dt, cursor, velocity, speed, radius, power, strength: 1f, context.CursorScale);
     }
 
-    private void ApplyWakeToFlakes(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength)
+    private void ApplyWakeToFlakes(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength, float cursorScale)
     {
         for (int i = 0; i < _flakes; i++)
         {
             // The cursor lives in the near plane: far flakes barely care.
             float depth = 0.35f + (0.65f * _flakeZ[i]);
-            if (!TryWake(_flakeX[i] - cursor.X, _flakeY[i] - cursor.Y, radius, power * depth * strength, velocity, speed, dt, out Vector2 target, out float k, out float w, out float side))
+            if (!TryWake(_flakeX[i] - cursor.X, _flakeY[i] - cursor.Y, radius, power * depth * strength, velocity, speed, dt, cursorScale, out Vector2 target, out float k, out float w, out float side))
             {
                 continue;
             }
@@ -947,11 +1031,11 @@ public sealed class SnowEffect : IEffectSystem
         }
     }
 
-    private void ApplyWakeToClumps(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength)
+    private void ApplyWakeToClumps(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength, float cursorScale)
     {
         for (int i = 0; i < _clumps; i++)
         {
-            if (!TryWake(_clumpX[i] - cursor.X, _clumpY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, out Vector2 target, out float k, out _, out _))
+            if (!TryWake(_clumpX[i] - cursor.X, _clumpY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, cursorScale, out Vector2 target, out float k, out _, out _))
             {
                 continue;
             }
@@ -961,11 +1045,11 @@ public sealed class SnowEffect : IEffectSystem
         }
     }
 
-    private void ApplyWakeToPowder(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength)
+    private void ApplyWakeToPowder(float dt, Vector2 cursor, Vector2 velocity, float speed, float radius, float power, float strength, float cursorScale)
     {
         for (int i = 0; i < _powder; i++)
         {
-            if (!TryWake(_powderX[i] - cursor.X, _powderY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, out Vector2 target, out float k, out _, out _))
+            if (!TryWake(_powderX[i] - cursor.X, _powderY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, cursorScale, out Vector2 target, out float k, out _, out _))
             {
                 continue;
             }
@@ -981,18 +1065,7 @@ public sealed class SnowEffect : IEffectSystem
     /// fast it does (<paramref name="k"/>, 0 to 1 for this step). False when the particle is out of reach, so the
     /// bounding-box test keeps the square root away from almost every particle.
     /// </summary>
-    /// <param name="dx">Horizontal offset from the cursor in pixels.</param>
-    /// <param name="dy">Vertical offset from the cursor in pixels.</param>
-    /// <param name="radius">Reach of the cursor in pixels.</param>
-    /// <param name="weight">Power of the cursor times everything that weakens it for this particle (depth, kind).</param>
-    /// <param name="velocity">Cursor velocity in pixels per second.</param>
-    /// <param name="speed">Length of <paramref name="velocity"/>.</param>
-    /// <param name="dt">Step length in seconds.</param>
-    /// <param name="target">Velocity the particle relaxes towards, in pixels per second.</param>
-    /// <param name="k">Share of the way to <paramref name="target"/> to go in this step, 0 to 1.</param>
-    /// <param name="w">Weight after the falloff with distance.</param>
-    /// <param name="side">Which way the vortex turns, -1 or 1.</param>
-    private static bool TryWake(float dx, float dy, float radius, float weight, Vector2 velocity, float speed, float dt, out Vector2 target, out float k, out float w, out float side)
+    private static bool TryWake(float dx, float dy, float radius, float weight, Vector2 velocity, float speed, float dt, float cursorScale, out Vector2 target, out float k, out float w, out float side)
     {
         target = default;
         k = 0f;
@@ -1010,8 +1083,8 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         float distance = MathF.Sqrt(distSq);
-        float falloff = 1f - (distance / radius);
-        falloff *= falloff;
+        // Soft edge: 1 - smoothstep(0, 1, d/r) instead of a squared linear falloff (snow v2.1).
+        float falloff = 1f - Smoothstep(0f, 1f, distance / radius);
         w = weight * falloff;
         Vector2 dir = new(dx / distance, dy / distance);
         Vector2 swirl = new(-dir.Y, dir.X);
@@ -1023,17 +1096,36 @@ public sealed class SnowEffect : IEffectSystem
 
         target = (velocity * CursorCoupling)
             + (swirl * side * speed * CursorSwirl)
-            + (dir * speed * 0.15f);
+            + (dir * speed * CursorOutward);
+        float maxSpeed = MaxWakeSpeed * MathF.Max(cursorScale, 1e-6f);
+        float targetSpeedSq = target.LengthSquared();
+        float maxSpeedSq = maxSpeed * maxSpeed;
+        if (targetSpeedSq > maxSpeedSq)
+        {
+            target *= maxSpeed / MathF.Sqrt(targetSpeedSq);
+        }
+
         k = MathF.Min(1f, w * CursorGain * dt);
         return true;
     }
 
     private void BrushPiles(float dt, SimulationContext context, float power)
     {
-        Vector2 cursor = context.Cursor;
+        Vector2 previous = context.CursorPrevious;
+        Vector2 predicted = context.CursorPredicted;
         Vector2 velocity = context.CursorVelocity;
-        float reach = CursorReach * _scale;
+        float s = context.CursorScale;
+        float radius = BrushRadius * s;
         float floor = BrushFloor * _scale;
+        float piece = PowderPieceVolume;
+        float maxDebt = 20f * piece;
+
+        // Drain debt from earlier steps before lifting more (spawn budget resets every step).
+        SpawnBrushDebt(velocity, s, piece, maxDebt);
+
+        // Capsule AABB around the swept path (plus vertical pile band).
+        float minX = MathF.Min(previous.X, predicted.X) - radius;
+        float maxX = MathF.Max(previous.X, predicted.X) + radius;
 
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
@@ -1043,12 +1135,21 @@ public sealed class SnowEffect : IEffectSystem
             }
 
             float top = segment.Position;
-            if (top < cursor.Y - reach || top > cursor.Y + (0.5f * reach))
+            // Cursor must be near the pile: just above the crest down into the title bar.
+            float cursorY = predicted.Y;
+            // Height of the tallest bin under the path is unknown cheaply; use MaxPile as a bound for the band.
+            float bandTop = top - (MaxPileHeight * _scale) - (24f * s);
+            float bandBottom = top + (36f * s);
+            if (cursorY < bandTop || cursorY > bandBottom)
             {
-                continue;
+                // Also accept the previous sample so a vertical flick still brushes.
+                if (previous.Y < bandTop || previous.Y > bandBottom)
+                {
+                    continue;
+                }
             }
 
-            if (cursor.X < segment.Start - reach || cursor.X > segment.End + reach)
+            if (maxX < segment.Start || minX > segment.End)
             {
                 continue;
             }
@@ -1058,9 +1159,13 @@ public sealed class SnowEffect : IEffectSystem
                 continue;
             }
 
-            int first = field.BinAt(MathF.Max(segment.Start, cursor.X - reach) - segment.Origin);
-            int last = field.BinAt(MathF.Min(segment.End - 1, cursor.X + reach) - segment.Origin);
+            float pileMid = (segment.Start + segment.End) * 0.5f;
+            int first = field.BinAt(MathF.Max(segment.Start, minX) - segment.Origin);
+            int last = field.BinAt(MathF.Min(segment.End - 1, maxX) - segment.Origin);
             ReadOnlySpan<float> heights = field.Heights;
+            long home = segment.Key.Edge == SurfaceEdge.Top ? segment.Key.OwnerId : WindowOcclusion.NoHome;
+            float powderFloor = top + 1f;
+
             for (int bin = first; bin <= last; bin++)
             {
                 float height = heights[bin];
@@ -1070,19 +1175,33 @@ public sealed class SnowEffect : IEffectSystem
                 }
 
                 float binCenter = segment.Origin + ((bin + 0.5f) * field.BinWidth);
-                float dx = binCenter - cursor.X;
-                float dy = top - cursor.Y;
-                float distSq = (dx * dx) + (dy * dy);
-                float radius = reach;
+                // Vertical gate uses the pile crest under this bin.
+                float crest = top - height;
+                if (cursorY < crest - (24f * s) && previous.Y < crest - (24f * s))
+                {
+                    continue;
+                }
+
+                if (cursorY > top + (36f * s) && previous.Y > top + (36f * s))
+                {
+                    continue;
+                }
+
+                float distSq = DistanceToSegmentSquared(binCenter, top, previous.X, previous.Y, predicted.X, predicted.Y);
                 if (distSq >= radius * radius)
                 {
                     continue;
                 }
 
                 float distance = MathF.Sqrt(MathF.Max(distSq, 1e-6f));
-                float falloff = 1f - (distance / radius);
-                falloff *= falloff;
-                float take = MathF.Min(height - floor, height * BrushRate * power * falloff * dt);
+                float w = 1f - Smoothstep(0.35f, 1f, distance / radius);
+                if (w <= 0f)
+                {
+                    continue;
+                }
+
+                float fraction = 1f - MathF.Exp(-BrushRate * power * w * dt);
+                float take = MathF.Min(height - floor, height * fraction);
                 if (take <= 0f)
                 {
                     continue;
@@ -1094,71 +1213,134 @@ public sealed class SnowEffect : IEffectSystem
                     continue;
                 }
 
-                int pieces = Math.Clamp((int)MathF.Ceiling(volume / (3f * _scale * _scale)), 1, 3);
-                float each = volume / pieces;
-                int spawnedPieces = 0;
-                for (int p = 0; p < pieces; p++)
-                {
-                    if (_powderSpawnedThisStep >= MaxPowderPerStep || _powder >= MaxPowder)
-                    {
-                        break;
-                    }
-
-                    Vector2 push = (velocity * 0.5f)
-                        + (new Vector2(_random.NextFloat(-30f, 30f), -_random.NextFloat(60f, 140f)) * _scale);
-                    if (!SpawnPowder(
-                            binCenter + _random.NextFloat(-1f, 1f) * _scale,
-                            top - height,
-                            push,
-                            each,
-                            _random.NextFloat(0.8f, 1.6f),
-                            _random.NextFloat(0.9f, 1.6f),
-                            segment.Key.Edge == SurfaceEdge.Top ? segment.Key.OwnerId : WindowOcclusion.NoHome))
-                    {
-                        break;
-                    }
-
-                    spawnedPieces++;
-                    _powderSpawnedThisStep++;
-                }
-
-                float leftover = volume - (each * spawnedPieces);
-                if (leftover > 0f)
-                {
-                    // Pool or per-step budget full: put leftover back so mass is not lost.
-                    field.Add(binCenter - segment.Origin, leftover);
-                }
-
-                if (_powderSpawnedThisStep >= MaxPowderPerStep)
-                {
-                    return;
-                }
+                _brushVolumeDebt += volume;
+                _brushDebtX = binCenter;
+                _brushDebtY = crest;
+                _brushDebtFloor = powderFloor;
+                _brushDebtHome = home;
+                _brushDebtPileMid = pileMid;
+                SpawnBrushDebt(velocity, s, piece, maxDebt, field, binCenter - segment.Origin);
             }
         }
     }
 
+    /// <summary>
+    /// Turns accumulated brush debt into volume-carrying powder (and dust). When the pool is full, debt is capped
+    /// and the excess returns to <paramref name="refundField"/> if provided.
+    /// </summary>
+    private void SpawnBrushDebt(Vector2 velocity, float s, float piece, float maxDebt, SnowField? refundField = null, float refundLocalX = 0f)
+    {
+        while (_brushVolumeDebt >= piece && _powderSpawnedThisStep < MaxPowderPerStep && _powder < MaxPowder)
+        {
+            _brushVolumeDebt -= piece;
+            Vector2 push = BrushLaunchVelocity(velocity, s, _brushDebtX, _brushDebtPileMid);
+            float size = MathF.Max(0.9f, MathF.Sqrt(piece / MathF.PI) * 1.25f);
+            if (!SpawnPowder(
+                    _brushDebtX + _random.NextFloat(-1f, 1f) * _scale,
+                    _brushDebtY,
+                    push,
+                    piece,
+                    life: float.PositiveInfinity,
+                    size,
+                    _brushDebtHome,
+                    _brushDebtFloor,
+                    homeLocked: true))
+            {
+                _brushVolumeDebt += piece;
+                break;
+            }
+
+            _powderSpawnedThisStep++;
+
+            int dust = 1 + (_random.NextFloat() < 0.5f ? 1 : 0);
+            for (int d = 0; d < dust && _powder < MaxPowder; d++)
+            {
+                Vector2 dustV = (push * 0.55f)
+                    + (new Vector2(_random.NextFloat(-40f, 40f), -_random.NextFloat(20f, 80f)) * s);
+                SpawnPowder(
+                    _brushDebtX + _random.NextFloat(-2f, 2f) * s,
+                    _brushDebtY,
+                    dustV,
+                    volume: 0f,
+                    life: _random.NextFloat(0.3f, 0.6f),
+                    size: _random.NextFloat(0.7f, 1.2f) * s,
+                    _brushDebtHome,
+                    floor: 0f,
+                    homeLocked: false);
+            }
+        }
+
+        if (_powder >= MaxPowder && _brushVolumeDebt > maxDebt && refundField is not null)
+        {
+            float refund = _brushVolumeDebt - maxDebt;
+            _brushVolumeDebt = maxDebt;
+            if (refund > 0f)
+            {
+                refundField.Add(refundLocalX, refund);
+            }
+        }
+    }
+
+    private Vector2 BrushLaunchVelocity(Vector2 cursorVelocity, float s, float binCenter, float pileMid)
+    {
+        Vector2 push = cursorVelocity * 0.7f;
+        float maxSpeed = 900f * s;
+        float pushSpeed = push.Length();
+        if (pushSpeed > maxSpeed)
+        {
+            push *= maxSpeed / pushSpeed;
+        }
+
+        push += new Vector2(_random.NextFloat(-25f, 25f), -_random.NextFloat(40f, 120f)) * s;
+
+        float minSide = BrushMinSideSpeed * s;
+        if (MathF.Abs(push.X) < minSide)
+        {
+            float outward = binCenter >= pileMid ? 1f : -1f;
+            if (MathF.Abs(binCenter - pileMid) < 1e-3f)
+            {
+                outward = cursorVelocity.X >= 0f ? 1f : -1f;
+            }
+
+            push.X = outward * minSide;
+        }
+
+        return push;
+    }
+
     private void SimulatePowder(float dt, SimulationContext context)
     {
-        float bottom = context.DesktopBounds.Bottom + 40f;
+        PixelRect desktop = context.DesktopBounds;
+        float bottom = desktop.Bottom + 40f;
+        float leftBound = desktop.Left - 200f;
+        float rightBound = desktop.Right + 200f;
         Vector2 wind = context.Wind.Current * _scale;
-        const float Drag = 4f;
         int i = 0;
         while (i < _powder)
         {
-            _powderVy[i] += Gravity * _scale * 0.25f * dt;
-            _powderVx[i] += (wind.X - _powderVx[i]) * MathF.Min(1f, Drag * dt);
-            _powderVy[i] += (wind.Y - _powderVy[i]) * MathF.Min(1f, Drag * dt);
-            _powderLife[i] -= dt;
+            float volume = _powderVolume[i];
+            bool carriesVolume = volume > 0f;
+            float drag = carriesVolume && _powderHomeLocked[i] ? PowderVolumeDrag : PowderDecorationDrag;
+            float gravityShare = carriesVolume && _powderHomeLocked[i] ? 0.6f : 0.25f;
+            _powderVy[i] += Gravity * _scale * gravityShare * dt;
+            _powderVx[i] += (wind.X - _powderVx[i]) * MathF.Min(1f, drag * dt);
+            _powderVy[i] += (wind.Y - _powderVy[i]) * MathF.Min(1f, drag * dt);
+
+            // Decoration always age; volume powder ages only when it has a finite safety lifetime (spindrift).
+            if (!carriesVolume || float.IsFinite(_powderLife[i]))
+            {
+                _powderLife[i] -= dt;
+            }
 
             float nextX = _powderX[i] + (_powderVx[i] * dt);
             float nextY = _powderY[i] + (_powderVy[i] * dt);
 
-            if (_powderVy[i] > 0f && nextY > _powderY[i]
-                && context.SurfaceIndex.TryFindLanding(nextX, _powderY[i], nextY, out SurfaceHit hit))
+            float from = _powderHomeLocked[i] ? MathF.Max(_powderY[i], _powderFloor[i]) : _powderY[i];
+            if (_powderVy[i] > 0f && nextY > from
+                && context.SurfaceIndex.TryFindLanding(nextX, from, nextY, out SurfaceHit hit))
             {
                 SurfaceSegment segment = context.Surfaces.Segments[hit.Segment];
-                float volume = _powderVolume[i];
-                if (volume > 0f)
+                if (carriesVolume)
                 {
                     if (FieldFor(segment, context) is { } field)
                     {
@@ -1166,7 +1348,6 @@ public sealed class SnowEffect : IEffectSystem
                     }
                     else
                     {
-                        // No field to take it (the surface just went away): it counts as blown away, not as lost.
                         BlownAwayVolume += volume;
                     }
                 }
@@ -1177,17 +1358,17 @@ public sealed class SnowEffect : IEffectSystem
 
             if (_powderLife[i] <= 0f)
             {
-                // Expired in the air: volume is blown away (mass-balance bookkeeping).
-                BlownAwayVolume += _powderVolume[i];
+                // Decoration fade; spindrift safety net books remaining volume as blown away.
+                BlownAwayVolume += volume;
                 RemovePowder(i);
                 continue;
             }
 
             _powderX[i] = nextX;
             _powderY[i] = nextY;
-            if (nextY > bottom)
+            if (nextY > bottom || nextX < leftBound || nextX > rightBound)
             {
-                BlownAwayVolume += _powderVolume[i];
+                BlownAwayVolume += volume;
                 RemovePowder(i);
                 continue;
             }
@@ -1289,7 +1470,17 @@ public sealed class SnowEffect : IEffectSystem
 
             Vector2 velocity = (wind * _random.NextFloat(0.7f, 1.1f))
                 + (new Vector2(0f, -_random.NextFloat(20f, 70f)) * _scale);
-            if (!SpawnPowder(x, y, velocity, volume, _random.NextFloat(1.2f, 2.5f), _random.NextFloat(0.9f, 1.5f), home))
+            // Spindrift carries volume, may re-land on the lee side (no home lock), and has a 6 s safety life.
+            if (!SpawnPowder(
+                    x,
+                    y,
+                    velocity,
+                    volume,
+                    life: SpindriftMaxLife,
+                    size: _random.NextFloat(0.9f, 1.5f) * _scale,
+                    home,
+                    floor: 0f,
+                    homeLocked: false))
             {
                 field.Add((bin + 0.5f) * field.BinWidth, volume);
             }
@@ -1305,8 +1496,11 @@ public sealed class SnowEffect : IEffectSystem
                 continue;
             }
 
-            float radius = _powderSize[i] * _scale;
-            float lifeFade = Math.Clamp(_powderLife[i] / 0.4f, 0f, 1f);
+            // Size is stored in physical pixels (spawn sites already apply CursorScale / PixelScale).
+            float radius = _powderSize[i];
+            float lifeFade = _powderVolume[i] > 0f
+                ? 1f
+                : Math.Clamp(_powderLife[i] / 0.4f, 0f, 1f);
             float alpha = MathF.Min(1f, 0.9f * brightness) * lifeFade;
             if (alpha <= 0.01f)
             {

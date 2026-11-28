@@ -144,6 +144,7 @@ public sealed partial class OverlayHost : IDisposable
     private readonly Core.Visitors.VisitorSystem _visitors = new((ulong)Environment.TickCount64);
     private readonly Core.Visitors.VisitorScheduler _visitorScheduler = new((ulong)Environment.TickCount64 + 1);
     private readonly Core.Simulation.CursorMotion _cursor = new();
+    private readonly bool _debugCursor;
     private bool _trackingPending;
 
     /// <summary>A window is in its move/size loop (dragged or resized by the user): tracked every frame until it ends.</summary>
@@ -174,6 +175,8 @@ public sealed partial class OverlayHost : IDisposable
         _options = options;
         _windowProcedure = WindowProcedure;
         _winEventCallback = OnWinEvent;
+        // Diagnostic only: SILLFALL_DEBUG_CURSOR=1 draws wake/brush radii at the simulated pointer (snow v2.1).
+        _debugCursor = CursorDebugMarkers.IsEnabledByEnvironment();
         // Draw order follows PLAN.md, section 4.7: sun and fog behind, then snow piles, leaves, snow, rain.
         _engine.Add(_sun);
         _engine.Add(_fog);
@@ -514,6 +517,11 @@ public sealed partial class OverlayHost : IDisposable
         }
 
         _engine.Advance(elapsed);
+        if (_debugCursor)
+        {
+            CursorDebugMarkers.Emit(_engine.Frame, _engine.Context);
+        }
+
         UpdateBox(elapsed);
         SyncHitWindows();
         Volatile.Write(ref _rainHitsPerSecond, _rain.HitsPerSecond);

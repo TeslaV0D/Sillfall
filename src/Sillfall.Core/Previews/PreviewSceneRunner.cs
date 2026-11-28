@@ -73,6 +73,7 @@ public static class PreviewSceneRunner
         {
             Settings = new EffectSettings { Intensity = scene.Effects.Snow },
             RainIntensity = scene.Effects.Rain,
+            Frozen = scene.Effects.SnowFrozen,
         };
         engine.Add(snow);
         var leaves = new Effects.Leaves.LeafEffect(seed: scene.Seed)

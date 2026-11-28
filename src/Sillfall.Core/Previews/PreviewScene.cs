@@ -90,6 +90,9 @@ public sealed record PreviewEffects
     /// <summary>Snow already lying on every window and the floor at the start, in pixels at 100 %.</summary>
     public float SnowFill { get; set; }
 
+    /// <summary>Frost: lying snow stays when intensity is zero (see <c>SnowEffect.Frozen</c>).</summary>
+    public bool SnowFrozen { get; set; }
+
     /// <summary>Leaf intensity, 0 to 1.</summary>
     public float Leaves { get; set; }
 
