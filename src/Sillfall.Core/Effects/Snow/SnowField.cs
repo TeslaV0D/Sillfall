@@ -54,6 +54,7 @@ public sealed class SnowField
     private float[] _display;
     private float[] _scratchA;
     private float[] _scratchB;
+    private ushort[] _occupancy;
     private Pcg32 _random;
     private readonly uint _seed;
     private readonly float _scale;
@@ -101,6 +102,7 @@ public sealed class SnowField
         _display = new float[count];
         _scratchA = new float[count];
         _scratchB = new float[count];
+        _occupancy = new ushort[count];
         BuildProfile(0, count);
         ClearCeiling();
     }
@@ -154,6 +156,15 @@ public sealed class SnowField
     /// <summary>Horizontal slide velocity relative to the window, in px/s (snow v3 friction model).</summary>
     public float SlideVelocity { get; set; }
 
+    /// <summary>
+    /// Snow deposited onto occupied bins this step (under sculptures), in square pixels. <see cref="SnowPlay.SnowBodySystem"/>
+    /// drains it into the sculpture cap each step so mass stays booked.
+    /// </summary>
+    public float CapturedVolume { get; set; }
+
+    /// <summary>Per-bin occupancy: 0 = free, otherwise body id + 1. Allocated in <see cref="Resize"/>, never in the step.</summary>
+    public ReadOnlySpan<ushort> Occupancy => _occupancy;
+
     /// <summary>All snow lying on the field in square pixels, not counting what was shed.</summary>
     public float Volume
     {
@@ -185,7 +196,7 @@ public sealed class SnowField
     }
 
     /// <summary>Whether any snow lies on the field or waits to fall off it.</summary>
-    public bool IsEmpty => LeftShed <= 0f && RightShed <= 0f && Peak <= 0f;
+    public bool IsEmpty => LeftShed <= 0f && RightShed <= 0f && Peak <= 0f && CapturedVolume <= 0f;
 
     public int BinAt(float localX) => Math.Clamp((int)MathF.Floor(localX / BinWidth), 0, _height.Length - 1);
 
@@ -370,6 +381,101 @@ public sealed class SnowField
     }
 
     /// <summary>
+    /// Lifts snow in bins covering <paramref name="localX"/> ± <paramref name="radius"/>, up to
+    /// <paramref name="maxDepth"/> pixels per bin. Does not mark the field bare. Occupied bins are skipped
+    /// so a sculpture's base is not stolen from under it.
+    /// </summary>
+    public float Take(float localX, float radius, float maxDepth)
+    {
+        if (radius <= 0f || maxDepth <= 0f || _height.Length == 0)
+        {
+            return 0f;
+        }
+
+        int first = BinAt(localX - radius);
+        int last = BinAt(localX + radius);
+        float taken = 0f;
+        for (int i = first; i <= last; i++)
+        {
+            if (IsOccupied(i))
+            {
+                continue;
+            }
+
+            taken += Lift(i, maxDepth);
+        }
+
+        return taken;
+    }
+
+    /// <summary>Whether bin <paramref name="bin"/> is occupied by a sculpture or a resting body.</summary>
+    public bool IsOccupied(int bin) => (uint)bin < (uint)_occupancy.Length && _occupancy[bin] != 0;
+
+    /// <summary>
+    /// Marks bins covering [<paramref name="localLeft"/>, <paramref name="localRight"/>] as occupied by
+    /// <paramref name="bodyId"/>. 0 is free; stored value is body id + 1.
+    /// </summary>
+    public void SetFootprint(int bodyId, float localLeft, float localRight)
+    {
+        ClearFootprint(bodyId);
+        if (_occupancy.Length == 0 || localRight < localLeft)
+        {
+            return;
+        }
+
+        ushort tag = TagOf(bodyId);
+        int first = BinAt(localLeft);
+        int last = BinAt(localRight);
+        for (int i = first; i <= last; i++)
+        {
+            if (_occupancy[i] == 0)
+            {
+                _occupancy[i] = tag;
+            }
+        }
+    }
+
+    /// <summary>Releases bins occupied by <paramref name="bodyId"/>.</summary>
+    public void ClearFootprint(int bodyId)
+    {
+        ushort tag = TagOf(bodyId);
+        for (int i = 0; i < _occupancy.Length; i++)
+        {
+            if (_occupancy[i] == tag)
+            {
+                _occupancy[i] = 0;
+            }
+        }
+    }
+
+    /// <summary>Takes and zeros <see cref="CapturedVolume"/> so a sculpture can grow its cap.</summary>
+    public float DrainCaptured()
+    {
+        float volume = CapturedVolume;
+        CapturedVolume = 0f;
+        return volume;
+    }
+
+    /// <summary>Highest bin height in [<paramref name="localLeft"/>, <paramref name="localRight"/>], in pixels.</summary>
+    public float PeakInRange(float localLeft, float localRight)
+    {
+        if (_height.Length == 0)
+        {
+            return 0f;
+        }
+
+        int first = BinAt(localLeft);
+        int last = BinAt(localRight);
+        float peak = 0f;
+        for (int i = first; i <= last; i++)
+        {
+            peak = MathF.Max(peak, _height[i]);
+        }
+
+        return peak;
+    }
+
+    /// <summary>
     /// Removes up to <paramref name="height"/> pixels from <paramref name="bin"/> and returns the taken volume
     /// in square pixels. Used for cursor brushing and spindrift. Never goes negative; does not mark the field bare.
     /// </summary>
@@ -407,10 +513,11 @@ public sealed class SnowField
     /// <summary>Removes everything, including what waits at the ends, and returns its volume.</summary>
     public float TakeAll()
     {
-        float volume = Volume + LeftShed + RightShed;
+        float volume = Volume + LeftShed + RightShed + CapturedVolume;
         Array.Clear(_height);
         LeftShed = 0f;
         RightShed = 0f;
+        CapturedVolume = 0f;
         SlideVelocity = 0f;
         IsBare = true;
         return volume;
@@ -712,6 +819,11 @@ public sealed class SnowField
         }
 
         IsBare = false;
+        if (IsOccupied(bin))
+        {
+            CapturedVolume += volume;
+            return;
+        }
         float heightAdd = volume / BinWidth;
         float remaining = heightAdd;
         int guard = SpillDistance + 4;
@@ -839,6 +951,8 @@ public sealed class SnowField
         _display = new float[count];
         _scratchA = new float[count];
         _scratchB = new float[count];
+        // Footprints are re-applied by SnowBodySystem after resize; bins that fall off the end drop their sculpture.
+        _occupancy = new ushort[count];
     }
 
     private void BuildProfile(int from, int to) => BuildProfileInto(_capacity, _slope, from, to, originShiftBins: 0);
@@ -982,11 +1096,16 @@ public sealed class SnowField
     private void Creep(float[] h, float dt)
     {
         // Only smooth sub-bin spikes (thin-layer jag); do not creep across pile-scale slopes
-        // or brush trenches would refill within seconds.
+        // or brush trenches would refill within seconds. Occupied bins are walls.
         float limit = BinWidth;
         int last = h.Length - 1;
         for (int i = 0; i < last; i++)
         {
+            if (IsOccupied(i) || IsOccupied(i + 1))
+            {
+                continue;
+            }
+
             float diff = h[i] - h[i + 1];
             float abs = MathF.Abs(diff);
             if (abs >= limit || abs < 1e-6f)
@@ -1000,8 +1119,16 @@ public sealed class SnowField
         }
     }
 
+    private static ushort TagOf(int bodyId) => (ushort)Math.Clamp(bodyId + 1, 1, ushort.MaxValue);
+
     private void Settle(float[] h, int from, int to)
     {
+        // Occupied bins are walls: snow banks up against a sculpture instead of flowing under it.
+        if (IsOccupied(from) || IsOccupied(to))
+        {
+            return;
+        }
+
         float maxSlope = 0.5f * (_slope[from] + _slope[to]);
         float difference = h[from] - h[to];
         if (difference > maxSlope)
