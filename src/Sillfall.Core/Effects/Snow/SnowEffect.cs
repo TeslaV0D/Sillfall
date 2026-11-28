@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Sillfall.Core.Desktop;
+using Sillfall.Core.Displays;
 using Sillfall.Core.Geometry;
 using Sillfall.Core.Rendering;
 using Sillfall.Core.Simulation;
@@ -26,14 +27,41 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Width of a height-field bin in pixels at 100 % scaling (PLAN.md: 2 px x DPI).</summary>
     public const int BinWidth = 2;
 
-    /// <summary>Highest pile in pixels at 100 % scaling (PLAN.md: 28 px x DPI).</summary>
-    public const float MaxPileHeight = 28f;
+    /// <summary>Hard maximum pile height in pixels at 100 % scaling (snow v3 estimate; capacity profile is lower).</summary>
+    public const float MaxPileHeight = 42f;
+
+    /// <summary>Shelter depth for overhang exposure, in px at 100 % (snow v3 estimate).</summary>
+    private const float ShelterDepthDip = 140f;
+
+    /// <summary>How close a window side must be to count as a wall, in px at 100 % (snow v3 estimate).</summary>
+    private const float WallProximityDip = 2f;
+
+    /// <summary>How far a wall must rise above the surface, in px at 100 % (snow v3 estimate).</summary>
+    private const float WallRiseDip = 8f;
+
+    /// <summary>Row tolerance for neighbour surfaces, in px at 100 % (snow v3 estimate).</summary>
+    private const float NeighborRowDip = 2f;
+
+    /// <summary>Horizontal gap for neighbour ends, in px at 100 % (snow v3 estimate).</summary>
+    private const float NeighborGapDip = 2f;
+
+    /// <summary>Air gap under a ceiling, in px at 100 % (snow v3 estimate).</summary>
+    private const float CeilingAirGapDip = 1f;
 
     /// <summary>Share of the flakes that are near enough to land on windows. The others fall behind them.</summary>
     public const float NearShare = 0.65f;
 
-    /// <summary>A window that changes speed by more than this (pixels per second at 100 %) in one move loses snow.</summary>
-    public const float JerkThreshold = 2500f;
+    /// <summary>Static friction coefficient for pile sliding (snow v3 estimate).</summary>
+    public const float StaticFriction = 2.5f;
+
+    /// <summary>Kinetic friction coefficient for pile sliding (snow v3 estimate).</summary>
+    public const float KineticFriction = 1.2f;
+
+    /// <summary>Window jump distance (snap / restore) in px at 100 % that dumps the snow (snow v3 estimate).</summary>
+    public const float SnapJumpDip = 200f;
+
+    /// <summary>Smoothing time constant for window velocity, seconds (snow v3 estimate).</summary>
+    private const float MotionSmoothTau = 0.04f;
 
     /// <summary>Angle of repose: neighbouring bins differ by at most this share of the bin width (about 45 degrees).</summary>
     private const float ReposeSlope = 1f;
@@ -148,6 +176,8 @@ public sealed class SnowEffect : IEffectSystem
     private readonly Dictionary<long, Motion> _motion = [];
     private readonly List<SurfaceKey> _staleFields = [];
     private readonly List<long> _staleMotion = [];
+    private float[] _geometryCeiling = [];
+    private float[] _geometryExposure = [];
     private Pcg32 _random;
     private float _spawnDebt;
     private float _scale = 1f;
@@ -204,11 +234,37 @@ public sealed class SnowEffect : IEffectSystem
     /// <summary>Volume lifted by the brush that still needs a volume-carrying powder particle (square pixels).</summary>
     private float _brushVolumeDebt;
 
-    private float _brushDebtX;
-    private float _brushDebtY;
-    private float _brushDebtFloor;
-    private long _brushDebtHome = WindowOcclusion.NoHome;
-    private float _brushDebtPileMid;
+    /// <summary>Smoothed cursor velocity for brush launches (snow v3, τ ≈ 70 ms).</summary>
+    private Vector2 _brushVelocity;
+
+    /// <summary>Smoothed brush power (snow v3, τ ≈ 60 ms).</summary>
+    private float _brushPower;
+
+    private const int MaxLiftSamples = 256;
+    private readonly float[] _liftX = new float[MaxLiftSamples];
+    private readonly float[] _liftY = new float[MaxLiftSamples];
+    private readonly float[] _liftVolume = new float[MaxLiftSamples];
+    private readonly float[] _liftFloor = new float[MaxLiftSamples];
+    private readonly long[] _liftHome = new long[MaxLiftSamples];
+    private readonly float[] _liftPileMid = new float[MaxLiftSamples];
+    private readonly float[] _liftLocalX = new float[MaxLiftSamples];
+    private readonly SnowField?[] _liftField = new SnowField?[MaxLiftSamples];
+    private int _liftRead;
+    private int _liftWrite;
+    private int _liftCount;
+
+    /// <summary>Age of each powder particle in seconds (fade-in for brush particles).</summary>
+    private readonly float[] _powderAge = new float[MaxPowder];
+
+    /// <summary>0 = chunk, 1 = powder, 2 = dust (decoration).</summary>
+    private readonly byte[] _powderKind = new byte[MaxPowder];
+
+    private const byte PowderKindChunk = 0;
+    private const byte PowderKindPowder = 1;
+    private const byte PowderKindDust = 2;
+    private const float BrushVelocityTau = 0.07f;
+    private const float BrushPowerTau = 0.06f;
+    private const float BrushFadeIn = 0.07f;
 
     public SnowEffect(ulong seed = 1)
     {
@@ -255,7 +311,19 @@ public sealed class SnowEffect : IEffectSystem
     public float PowderPieceVolume => 3f * _scale * _scale;
 
     /// <summary>Brush volume waiting for a powder particle (square pixels). Counts toward mass balance.</summary>
-    public float BrushVolumeDebt => _brushVolumeDebt;
+    public float BrushVolumeDebt
+    {
+        get
+        {
+            float sum = _brushVolumeDebt;
+            for (int n = 0, i = _liftRead; n < _liftCount; n++, i = (i + 1) % MaxLiftSamples)
+            {
+                sum += _liftVolume[i];
+            }
+
+            return sum;
+        }
+    }
 
     /// <summary>Snow volume that left the screen or timed out as spindrift, in square pixels. For mass-balance tests.</summary>
     public float BlownAwayVolume { get; private set; }
@@ -346,17 +414,29 @@ public sealed class SnowEffect : IEffectSystem
         _scale = context.PixelScale;
         _powderSpawnedThisStep = 0;
         Spawn(dt, intensity, context);
-        float cursorPower = CursorPower(context);
-        ApplyCursorWake(dt, context, cursorPower);
-        if (cursorPower > 0f)
+        float rawPower = CursorPower(context);
+        // Fast attack, slower release so a single-frame flick still carves, while stopping stays soft.
+        float powerTau = rawPower > _brushPower ? BrushPowerTau * 0.35f : BrushPowerTau;
+        float powerAlpha = 1f - MathF.Exp(-dt / powerTau);
+        _brushPower += (rawPower - _brushPower) * powerAlpha;
+        float velAlpha = 1f - MathF.Exp(-dt / BrushVelocityTau);
+        _brushVelocity += (context.CursorVelocity - _brushVelocity) * velAlpha;
+        // Seed velocity immediately on the first moving sample so launches are not stuck at zero.
+        if (_brushVelocity.LengthSquared() < 1f && context.CursorVelocity.LengthSquared() > 1f)
         {
-            BrushPiles(dt, context, cursorPower);
+            _brushVelocity = context.CursorVelocity;
         }
-        else if (_brushVolumeDebt > 0f)
+        float cursorPower = _brushPower;
+        ApplyCursorWake(dt, context, cursorPower);
+        if (cursorPower > 0f || _liftCount > 0 || _brushVolumeDebt > 0f)
         {
-            // Finish emitting powder for volume already lifted once the pointer slows down.
+            if (cursorPower > 0f)
+            {
+                BrushPiles(dt, context, cursorPower);
+            }
+
             float piece = PowderPieceVolume;
-            SpawnBrushDebt(context.CursorVelocity, context.CursorScale, piece, maxDebt: 20f * piece);
+            SpawnBrushDebt(_brushVelocity, context.CursorScale, piece, maxDebt: 20f * piece, dt);
         }
 
         SimulateFlakes(dt, context);
@@ -379,11 +459,7 @@ public sealed class SnowEffect : IEffectSystem
                 break;
 
             case WindowEventKind.Resized:
-                if (_fields.TryGetValue(key, out SnowField? resized))
-                {
-                    resized.Resize(windowEvent.Bounds.Width);
-                }
-
+                OnResized(key, windowEvent, context);
                 break;
 
             case WindowEventKind.Shaken:
@@ -411,6 +487,25 @@ public sealed class SnowEffect : IEffectSystem
                 FieldFor(segment, context);
             }
         }
+
+        // Clear neighbour links, then recompute ceiling / exposure / ends for every live horizontal field.
+        foreach (SnowField field in _fields.Values)
+        {
+            field.LeftNeighbor = null;
+            field.RightNeighbor = null;
+        }
+
+        foreach (SurfaceSegment segment in context.Surfaces.Segments)
+        {
+            if (!segment.IsHorizontal || !_fields.TryGetValue(segment.Key, out SnowField? field))
+            {
+                continue;
+            }
+
+            UpdateFieldGeometry(field, segment, context);
+        }
+
+        WireNeighbors(context);
     }
 
     public void Emit(RenderFrame frame, SimulationContext context)
@@ -508,10 +603,290 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         int binWidth = Math.Max(1, (int)MathF.Round(BinWidth * _scale));
-        field = new SnowField(width, binWidth, MaxPileHeight * _scale, ReposeSlope * binWidth);
+        uint seed = unchecked((uint)(segment.Key.OwnerId * unchecked((long)0x9E3779B1u))) ^ (uint)segment.Key.Edge;
+        bool isFloor = segment.Key.Edge == SurfaceEdge.Floor;
+        field = new SnowField(width, binWidth, MaxPileHeight * _scale, ReposeSlope * binWidth, seed, _scale, isFloor);
         _fields.Add(segment.Key, field);
         return field;
     }
+
+    private void EnsureGeometryBuffers(int count)
+    {
+        if (_geometryCeiling.Length < count)
+        {
+            _geometryCeiling = new float[count];
+            _geometryExposure = new float[count];
+        }
+    }
+
+    private void UpdateFieldGeometry(SnowField field, in SurfaceSegment segment, SimulationContext context)
+    {
+        int n = field.Count;
+        EnsureGeometryBuffers(n);
+        float[] ceiling = _geometryCeiling;
+        float[] exposure = _geometryExposure;
+        float scale = _scale;
+        float seamGap = SurfaceExtractor.SeamGapDip * scale;
+        float shelter = ShelterDepthDip * scale;
+        float air = CeilingAirGapDip * scale;
+        float wallProx = WallProximityDip * scale;
+        float wallRise = WallRiseDip * scale;
+        int row = segment.Position;
+        int origin = segment.Origin;
+        int binWidth = field.BinWidth;
+        ReadOnlySpan<TrackedWindow> windows = context.Windows.Windows;
+        IReadOnlyList<MonitorInfo> monitors = context.Monitors;
+
+        for (int b = 0; b < n; b++)
+        {
+            float x = origin + ((b + 0.5f) * binWidth);
+            float bestGap = float.PositiveInfinity;
+            float overhangLeft = 0f;
+            float overhangRight = 0f;
+            bool hasOverhang = false;
+
+            foreach (TrackedWindow window in windows)
+            {
+                if (segment.Key.Edge == SurfaceEdge.Top && window.Id == segment.Key.OwnerId)
+                {
+                    continue;
+                }
+
+                PixelRect bounds = window.Bounds;
+                if (x < bounds.Left || x >= bounds.Right)
+                {
+                    continue;
+                }
+
+                float bottom = bounds.Bottom;
+                if (bottom > row)
+                {
+                    continue;
+                }
+
+                float gap = row - bottom;
+                if (gap < bestGap)
+                {
+                    bestGap = gap;
+                    overhangLeft = bounds.Left;
+                    overhangRight = bounds.Right;
+                    hasOverhang = true;
+                }
+            }
+
+            // Monitor top when no window sits above this bin.
+            float monitorGap = float.PositiveInfinity;
+            for (int m = 0; m < monitors.Count; m++)
+            {
+                PixelRect mb = monitors[m].Bounds;
+                if (x < mb.Left || x >= mb.Right || row < mb.Top || row > mb.Bottom)
+                {
+                    continue;
+                }
+
+                monitorGap = MathF.Min(monitorGap, row - mb.Top);
+            }
+
+            float geometric = hasOverhang ? bestGap : monitorGap;
+            if (float.IsInfinity(geometric))
+            {
+                geometric = MaxPileHeight * scale;
+            }
+
+            ceiling[b] = MathF.Max(0f, geometric - air);
+
+            if (!hasOverhang)
+            {
+                exposure[b] = 1f;
+            }
+            else
+            {
+                float e = Smoothstep(seamGap, shelter, bestGap);
+                float edgeReach = 1.5f * MathF.Max(bestGap, 1f);
+                float distEnd = MathF.Min(x - overhangLeft, overhangRight - x);
+                if (distEnd < edgeReach)
+                {
+                    e = Lerp(1f, e, Math.Clamp(distEnd / edgeReach, 0f, 1f));
+                }
+
+                exposure[b] = Math.Clamp(e, 0f, 1f);
+            }
+        }
+
+        SnowEndKind left = ClassifyEnd(field, segment, left: true, wallProx, wallRise, context);
+        SnowEndKind right = ClassifyEnd(field, segment, left: false, wallProx, wallRise, context);
+        field.SetGeometry(ceiling.AsSpan(0, n), exposure.AsSpan(0, n), left, right);
+    }
+
+    private SnowEndKind ClassifyEnd(SnowField field, in SurfaceSegment segment, bool left, float wallProx, float wallRise, SimulationContext context)
+    {
+        int endX = left ? segment.Origin : segment.Origin + field.Width;
+        int row = segment.Position;
+        float neighborRow = NeighborRowDip * _scale;
+        float neighborGap = NeighborGapDip * _scale;
+
+        // Walls: any window side near the end that rises above the surface.
+        foreach (TrackedWindow window in context.Windows.Windows)
+        {
+            if (segment.Key.Edge == SurfaceEdge.Top && window.Id == segment.Key.OwnerId)
+            {
+                continue;
+            }
+
+            PixelRect b = window.Bounds;
+            float side = left ? b.Right : b.Left;
+            if (MathF.Abs(side - endX) > wallProx)
+            {
+                continue;
+            }
+
+            if (b.Top <= row - wallRise && b.Bottom >= row)
+            {
+                return SnowEndKind.Wall;
+            }
+        }
+
+        // Neighbouring horizontal surface on the same row.
+        foreach (SurfaceSegment other in context.Surfaces.Segments)
+        {
+            if (!other.IsHorizontal || other.Key == segment.Key)
+            {
+                continue;
+            }
+
+            if (MathF.Abs(other.Position - row) > neighborRow)
+            {
+                continue;
+            }
+
+            if (left)
+            {
+                if (MathF.Abs(other.End - endX) <= neighborGap || MathF.Abs(other.Start - endX) <= neighborGap)
+                {
+                    // Prefer a surface that ends just left of us.
+                    if (other.End <= endX + neighborGap && other.Start < endX)
+                    {
+                        return SnowEndKind.Neighbor;
+                    }
+                }
+            }
+            else if (other.Start >= endX - neighborGap && other.Start <= endX + neighborGap)
+            {
+                return SnowEndKind.Neighbor;
+            }
+        }
+
+        // Floor at a monitor edge without a same-row neighbour floor: wall (corner drift).
+        if (segment.Key.Edge == SurfaceEdge.Floor)
+        {
+            int monitorIndex = (int)segment.Key.OwnerId;
+            if (monitorIndex >= 0 && monitorIndex < context.Monitors.Count)
+            {
+                PixelRect work = context.Monitors[monitorIndex].WorkArea;
+                bool atEdge = left ? endX <= work.Left + 1 : endX >= work.Right - 1;
+                if (atEdge)
+                {
+                    bool hasNeighbourFloor = false;
+                    foreach (SurfaceSegment other in context.Surfaces.Segments)
+                    {
+                        if (other.Key.Edge != SurfaceEdge.Floor || other.Key == segment.Key)
+                        {
+                            continue;
+                        }
+
+                        if (MathF.Abs(other.Position - row) <= neighborRow)
+                        {
+                            hasNeighbourFloor = true;
+                            break;
+                        }
+                    }
+
+                    return hasNeighbourFloor ? SnowEndKind.Neighbor : SnowEndKind.Wall;
+                }
+            }
+        }
+
+        return SnowEndKind.Open;
+    }
+
+    private void WireNeighbors(SimulationContext context)
+    {
+        float neighborRow = NeighborRowDip * _scale;
+        float neighborGap = NeighborGapDip * _scale;
+        foreach (SurfaceSegment segment in context.Surfaces.Segments)
+        {
+            if (!segment.IsHorizontal || !_fields.TryGetValue(segment.Key, out SnowField? field))
+            {
+                continue;
+            }
+
+            int row = segment.Position;
+            if (field.LeftEnd == SnowEndKind.Neighbor)
+            {
+                int endX = segment.Origin;
+                field.LeftNeighbor = FindNeighborField(segment.Key, row, endX, lookingLeft: true, neighborRow, neighborGap, context);
+            }
+
+            if (field.RightEnd == SnowEndKind.Neighbor)
+            {
+                int endX = segment.Origin + field.Width;
+                field.RightNeighbor = FindNeighborField(segment.Key, row, endX, lookingLeft: false, neighborRow, neighborGap, context);
+            }
+        }
+    }
+
+    private SnowField? FindNeighborField(
+        SurfaceKey self,
+        int row,
+        int endX,
+        bool lookingLeft,
+        float neighborRow,
+        float neighborGap,
+        SimulationContext context)
+    {
+        SnowField? best = null;
+        float bestDist = float.MaxValue;
+        foreach (SurfaceSegment other in context.Surfaces.Segments)
+        {
+            if (!other.IsHorizontal || other.Key == self || !_fields.TryGetValue(other.Key, out SnowField? field))
+            {
+                continue;
+            }
+
+            if (MathF.Abs(other.Position - row) > neighborRow)
+            {
+                continue;
+            }
+
+            float dist;
+            if (lookingLeft)
+            {
+                dist = MathF.Abs(other.End - endX);
+                if (other.End > endX + neighborGap)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                dist = MathF.Abs(other.Start - endX);
+                if (other.Start < endX - neighborGap)
+                {
+                    continue;
+                }
+            }
+
+            if (dist <= neighborGap && dist < bestDist)
+            {
+                bestDist = dist;
+                best = field;
+            }
+        }
+
+        return best;
+    }
+
+    private static float Lerp(float a, float b, float t) => a + ((b - a) * t);
 
     private void Spawn(float dt, float intensity, SimulationContext context)
     {
@@ -602,7 +977,13 @@ public sealed class SnowEffect : IEffectSystem
                 SurfaceSegment segment = context.Surfaces.Segments[hit.Segment];
                 if (FieldFor(segment, context) is { } field)
                 {
-                    field.Add(nextX - segment.Origin, VolumePerFlake * (0.6f + (0.8f * z)) * _scale * _scale);
+                    float localX = nextX - segment.Origin;
+                    int bin = field.BinAt(localX);
+                    float exposure = field.Exposures[bin];
+                    if (exposure >= 1f || _random.NextFloat() < exposure)
+                    {
+                        field.AddSpread(localX, VolumePerFlake * (0.6f + (0.8f * z)) * _scale * _scale);
+                    }
                 }
 
                 if (z > 0.85f && _random.NextFloat() < 0.04f)
@@ -679,7 +1060,7 @@ public sealed class SnowEffect : IEffectSystem
                     for (int p = 0; p < pieces; p++)
                     {
                         float offset = pieces == 1 ? 0f : ((p / (pieces - 1f)) - 0.5f) * 2f * radius;
-                        field.Add(local + offset, volume / pieces);
+                        field.AddSpread(local + offset, volume / pieces);
                     }
                 }
 
@@ -731,7 +1112,7 @@ public sealed class SnowEffect : IEffectSystem
                 continue;
             }
 
-            field.Relax(passes: 2);
+            field.Relax(passes: 2, dt: dt);
 
             float clump = ClumpVolume * _scale * _scale;
             if (melting)
@@ -759,14 +1140,22 @@ public sealed class SnowEffect : IEffectSystem
             PixelRect bounds = context.Windows[index].Bounds;
             while (field.LeftShed >= clump)
             {
+                if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (2f * _scale), clump, new Vector2(-15f, 0f) * _scale, bounds.Top, key.OwnerId))
+                {
+                    break;
+                }
+
                 field.LeftShed -= clump;
-                SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (2f * _scale), clump, new Vector2(-15f, 0f) * _scale, bounds.Top, key.OwnerId);
             }
 
             while (field.RightShed >= clump)
             {
+                if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (2f * _scale), clump, new Vector2(15f, 0f) * _scale, bounds.Top, key.OwnerId))
+                {
+                    break;
+                }
+
                 field.RightShed -= clump;
-                SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (2f * _scale), clump, new Vector2(15f, 0f) * _scale, bounds.Top, key.OwnerId);
             }
         }
 
@@ -779,25 +1168,77 @@ public sealed class SnowEffect : IEffectSystem
     private void OnMoved(long id, in WindowEvent windowEvent, SimulationContext context)
     {
         double now = context.Time;
-        Vector2 velocity = windowEvent.Velocity;
-        Vector2 before = Vector2.Zero;
+        Vector2 sample = windowEvent.Velocity;
+        Vector2 smoothed = sample;
+        Vector2 acceleration = Vector2.Zero;
+        float dt = (float)FrameTimeFallback(now, id);
+
         if (_motion.TryGetValue(id, out Motion motion) && now - motion.Time <= MoveGap)
         {
-            before = motion.Velocity;
+            float alpha = 1f - MathF.Exp(-dt / MotionSmoothTau);
+            smoothed = motion.SmoothedVelocity + ((sample - motion.SmoothedVelocity) * alpha);
+            acceleration = (smoothed - motion.SmoothedVelocity) / MathF.Max(dt, 1e-4f);
         }
 
-        _motion[id] = new Motion(velocity, now);
-
-        // A jerk: the snow keeps its old velocity while the window changes its own.
-        float jerk = (velocity - before).Length();
-        if (jerk > JerkThreshold * _scale)
+        // Snap / restore: a large jump from rest leaves the snow behind as clumps.
+        float jumpX = windowEvent.Bounds.Left - windowEvent.PreviousBounds.Left;
+        float jumpY = windowEvent.Bounds.Top - windowEvent.PreviousBounds.Top;
+        float jump = MathF.Sqrt((jumpX * jumpX) + (jumpY * jumpY));
+        bool wasResting = !_motion.TryGetValue(id, out Motion prior) || now - prior.Time > MoveGap || prior.SmoothedVelocity.Length() < 30f * _scale;
+        if (wasResting && jump > SnapJumpDip * _scale)
         {
-            float share = Math.Clamp((jerk / (JerkThreshold * _scale)) - 0.6f, 0.4f, 1f);
-            SlideOff(new SurfaceKey(id, SurfaceEdge.Top), windowEvent.PreviousBounds, share, before, toss: false);
+            SlideOff(new SurfaceKey(id, SurfaceEdge.Top), windowEvent.PreviousBounds, 1f, Vector2.Zero, toss: false);
+            _motion[id] = new Motion(smoothed, Vector2.Zero, now);
+            return;
         }
+
+        _motion[id] = new Motion(smoothed, acceleration, now);
+        StepSlide(id, windowEvent.Bounds, dt, context);
     }
 
-    /// <summary>A window that moved fast and then stopped: the snow keeps going and flies off.</summary>
+    private void OnResized(SurfaceKey key, in WindowEvent windowEvent, SimulationContext context)
+    {
+        if (!_fields.TryGetValue(key, out SnowField? field))
+        {
+            return;
+        }
+
+        PixelRect next = windowEvent.Bounds;
+        PixelRect prev = windowEvent.PreviousBounds;
+        if (prev.IsEmpty)
+        {
+            field.Resize(next.Width);
+            return;
+        }
+
+        // Both edges moved (maximize / restore / snap size): dump snow from the old place.
+        if (next.Left != prev.Left && next.Right != prev.Right)
+        {
+            float jump = MathF.Max(MathF.Abs(next.Left - prev.Left), MathF.Abs(next.Right - prev.Right));
+            if (jump > SnapJumpDip * _scale * 0.25f)
+            {
+                SlideOff(key, prev, 1f, Vector2.Zero, toss: false);
+            }
+
+            field.ResizeAnchored(next.Left, next.Right, prev.Left, prev.Right);
+            return;
+        }
+
+        field.ResizeAnchored(next.Left, next.Right, prev.Left, prev.Right);
+        EmitShedClumps(key, next, context);
+    }
+
+    private float FrameTimeFallback(double now, long id)
+    {
+        if (_motion.TryGetValue(id, out Motion motion) && now > motion.Time)
+        {
+            return Math.Clamp((float)(now - motion.Time), 1f / 240f, MoveGap);
+        }
+
+        return 1f / 120f;
+    }
+
+    /// <summary>Integrates friction sliding for every pile whose window recently moved, and decays the rest.</summary>
     private void DetectStops(SimulationContext context)
     {
         if (_motion.Count == 0)
@@ -806,32 +1247,166 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         _staleMotion.Clear();
+        float dt = 1f / 120f;
         foreach (KeyValuePair<long, Motion> entry in _motion)
         {
             if (context.Time - entry.Value.Time <= MoveGap)
             {
+                int live = context.Windows.IndexOf(entry.Key);
+                if (live >= 0)
+                {
+                    // Keep sliding while the window is still being tracked as recently moved.
+                    StepSlide(entry.Key, context.Windows[live].Bounds, dt, context);
+                }
+
                 continue;
             }
 
             _staleMotion.Add(entry.Key);
-            Vector2 velocity = entry.Value.Velocity;
-            float jerk = velocity.Length();
-            if (jerk <= JerkThreshold * _scale)
+            // Hard stop: acceleration flips against the prior velocity → snow slides forward over the leading end.
+            Vector2 velocity = entry.Value.SmoothedVelocity;
+            if (velocity.Length() > 30f * _scale)
             {
-                continue;
-            }
-
-            int index = context.Windows.IndexOf(entry.Key);
-            if (index >= 0)
-            {
-                float share = Math.Clamp((jerk / (JerkThreshold * _scale)) - 0.6f, 0.4f, 1f);
-                SlideOff(new SurfaceKey(entry.Key, SurfaceEdge.Top), context.Windows[index].Bounds, share, velocity, toss: false);
+                int index = context.Windows.IndexOf(entry.Key);
+                if (index >= 0)
+                {
+                    Vector2 brake = -velocity / MotionSmoothTau;
+                    _motion[entry.Key] = new Motion(Vector2.Zero, brake, context.Time);
+                    StepSlide(entry.Key, context.Windows[index].Bounds, dt, context);
+                    StepSlide(entry.Key, context.Windows[index].Bounds, dt, context);
+                    StepSlide(entry.Key, context.Windows[index].Bounds, dt, context);
+                }
             }
         }
 
         foreach (long id in _staleMotion)
         {
             _motion.Remove(id);
+        }
+    }
+
+    private void StepSlide(long id, PixelRect bounds, float dt, SimulationContext context)
+    {
+        var key = new SurfaceKey(id, SurfaceEdge.Top);
+        if (!_fields.TryGetValue(key, out SnowField? field) || field.IsBare || field.IsEmpty)
+        {
+            return;
+        }
+
+        if (!_motion.TryGetValue(id, out Motion motion))
+        {
+            return;
+        }
+
+        float a = -motion.Acceleration.X;
+        float stick = StaticFriction * Gravity * _scale;
+        float slip = KineticFriction * Gravity * _scale;
+        float slide = field.SlideVelocity;
+
+        // Vertical yank: lift the top layer as powder that may land back.
+        float aY = motion.Acceleration.Y;
+        if (aY > Gravity * _scale)
+        {
+            float share = MathF.Min(1f, ((aY / (Gravity * _scale)) - 1f) * 4f * dt);
+            LiftTopAsPowder(field, bounds, share, motion.SmoothedVelocity, id);
+        }
+
+        if (slide == 0f && MathF.Abs(a) <= stick)
+        {
+            return;
+        }
+
+        float sign = slide == 0f ? MathF.Sign(a) : MathF.Sign(slide);
+        if (sign == 0f)
+        {
+            sign = 1f;
+        }
+
+        slide += (a - (slip * sign)) * dt;
+        if (MathF.Abs(slide) < 2f * _scale && MathF.Abs(a) <= stick)
+        {
+            slide = 0f;
+        }
+
+        field.SlideVelocity = slide;
+        if (slide == 0f)
+        {
+            return;
+        }
+
+        float pixels = slide * dt;
+        field.Advect(pixels);
+        EmitShedClumps(key, bounds, context, worldVelocityX: motion.SmoothedVelocity.X + slide);
+    }
+
+    private void LiftTopAsPowder(SnowField field, PixelRect bounds, float share, Vector2 windowVelocity, long home)
+    {
+        if (share <= 0f)
+        {
+            return;
+        }
+
+        ReadOnlySpan<float> heights = field.Heights;
+        for (int b = 0; b < field.Count; b++)
+        {
+            float h = heights[b];
+            if (h <= 0.4f * _scale)
+            {
+                continue;
+            }
+
+            float take = (h - (0.4f * _scale)) * share;
+            float volume = field.Lift(b, take);
+            if (volume <= 0f)
+            {
+                continue;
+            }
+
+            float x = bounds.Left + ((b + 0.5f) * field.BinWidth);
+            float y = bounds.Top - h;
+            if (!SpawnPowder(
+                    x,
+                    y,
+                    windowVelocity + (new Vector2(_random.NextFloat(-20f, 20f), -_random.NextFloat(10f, 40f)) * _scale),
+                    volume,
+                    life: float.PositiveInfinity,
+                    size: MathF.Max(0.9f, MathF.Sqrt(volume / MathF.PI)),
+                    home,
+                    floor: 0f,
+                    homeLocked: false))
+            {
+                field.AddSpread((b + 0.5f) * field.BinWidth, volume);
+            }
+        }
+    }
+
+    private void EmitShedClumps(SurfaceKey key, PixelRect bounds, SimulationContext context, float worldVelocityX = 0f)
+    {
+        if (!_fields.TryGetValue(key, out SnowField? field))
+        {
+            return;
+        }
+
+        float clump = ClumpVolume * _scale * _scale;
+        var velocity = new Vector2(worldVelocityX, 0f);
+        while (field.LeftShed >= clump)
+        {
+            if (!SpawnClump(bounds.Left - ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(-15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            {
+                break;
+            }
+
+            field.LeftShed -= clump;
+        }
+
+        while (field.RightShed >= clump)
+        {
+            if (!SpawnClump(bounds.Right + ClumpRadius(clump), bounds.Top - (2f * _scale), clump, velocity + (new Vector2(15f, 0f) * _scale), bounds.Top, key.OwnerId))
+            {
+                break;
+            }
+
+            field.RightShed -= clump;
         }
     }
 
@@ -875,7 +1450,7 @@ public sealed class SnowEffect : IEffectSystem
             if (!SpawnClump(x, y, volume, v, bounds.Top, key.OwnerId))
             {
                 // No room in the air: the rest stays on the window.
-                field.Add(x - bounds.Left, volume);
+                field.AddSpread(x - bounds.Left, volume);
             }
         }
 
@@ -954,6 +1529,8 @@ public sealed class SnowEffect : IEffectSystem
         _powderHome[i] = _powderHome[last];
         _powderFloor[i] = _powderFloor[last];
         _powderHomeLocked[i] = _powderHomeLocked[last];
+        _powderAge[i] = _powderAge[last];
+        _powderKind[i] = _powderKind[last];
     }
 
     /// <summary>Decoration puff when a clump lands. Volume is always 0 so mass balance is untouched.</summary>
@@ -977,7 +1554,18 @@ public sealed class SnowEffect : IEffectSystem
         }
     }
 
-    private bool SpawnPowder(float x, float y, Vector2 velocity, float volume, float life, float size, long home, float floor, bool homeLocked)
+    private bool SpawnPowder(
+        float x,
+        float y,
+        Vector2 velocity,
+        float volume,
+        float life,
+        float size,
+        long home,
+        float floor,
+        bool homeLocked,
+        byte kind = PowderKindPowder,
+        float age = 0f)
     {
         if (_powder >= MaxPowder)
         {
@@ -995,6 +1583,8 @@ public sealed class SnowEffect : IEffectSystem
         _powderHome[i] = home;
         _powderFloor[i] = floor;
         _powderHomeLocked[i] = homeLocked;
+        _powderKind[i] = kind;
+        _powderAge[i] = age;
         return true;
     }
 
@@ -1006,7 +1596,7 @@ public sealed class SnowEffect : IEffectSystem
         }
 
         Vector2 cursor = context.CursorPredicted;
-        Vector2 velocity = context.CursorVelocity;
+        Vector2 velocity = _brushVelocity.LengthSquared() > 1f ? _brushVelocity : context.CursorVelocity;
         float speed = velocity.Length();
         float radius = CursorReach * context.CursorScale;
         ApplyWakeToFlakes(dt, cursor, velocity, speed, radius, power, strength: 1f, context.CursorScale);
@@ -1113,19 +1703,16 @@ public sealed class SnowEffect : IEffectSystem
     {
         Vector2 previous = context.CursorPrevious;
         Vector2 predicted = context.CursorPredicted;
-        Vector2 velocity = context.CursorVelocity;
+        Vector2 velocity = _brushVelocity;
         float s = context.CursorScale;
         float radius = BrushRadius * s;
         float floor = BrushFloor * _scale;
-        float piece = PowderPieceVolume;
-        float maxDebt = 20f * piece;
 
-        // Drain debt from earlier steps before lifting more (spawn budget resets every step).
-        SpawnBrushDebt(velocity, s, piece, maxDebt);
-
-        // Capsule AABB around the swept path (plus vertical pile band).
         float minX = MathF.Min(previous.X, predicted.X) - radius;
         float maxX = MathF.Max(previous.X, predicted.X) + radius;
+        bool poking = MathF.Abs(velocity.Y) > MathF.Abs(velocity.X);
+        float plowShare = Lerp(0.5f, 0.15f, power);
+        float dir = velocity.X >= 0f ? 1f : -1f;
 
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
@@ -1135,14 +1722,11 @@ public sealed class SnowEffect : IEffectSystem
             }
 
             float top = segment.Position;
-            // Cursor must be near the pile: just above the crest down into the title bar.
             float cursorY = predicted.Y;
-            // Height of the tallest bin under the path is unknown cheaply; use MaxPile as a bound for the band.
             float bandTop = top - (MaxPileHeight * _scale) - (24f * s);
             float bandBottom = top + (36f * s);
             if (cursorY < bandTop || cursorY > bandBottom)
             {
-                // Also accept the previous sample so a vertical flick still brushes.
                 if (previous.Y < bandTop || previous.Y > bandBottom)
                 {
                     continue;
@@ -1165,6 +1749,7 @@ public sealed class SnowEffect : IEffectSystem
             ReadOnlySpan<float> heights = field.Heights;
             long home = segment.Key.Edge == SurfaceEdge.Top ? segment.Key.OwnerId : WindowOcclusion.NoHome;
             float powderFloor = top + 1f;
+            bool liftedAny = false;
 
             for (int bin = first; bin <= last; bin++)
             {
@@ -1175,7 +1760,6 @@ public sealed class SnowEffect : IEffectSystem
                 }
 
                 float binCenter = segment.Origin + ((bin + 0.5f) * field.BinWidth);
-                // Vertical gate uses the pile crest under this bin.
                 float crest = top - height;
                 if (cursorY < crest - (24f * s) && previous.Y < crest - (24f * s))
                 {
@@ -1213,93 +1797,224 @@ public sealed class SnowEffect : IEffectSystem
                     continue;
                 }
 
-                _brushVolumeDebt += volume;
-                _brushDebtX = binCenter;
-                _brushDebtY = crest;
-                _brushDebtFloor = powderFloor;
-                _brushDebtHome = home;
-                _brushDebtPileMid = pileMid;
-                SpawnBrushDebt(velocity, s, piece, maxDebt, field, binCenter - segment.Origin);
+                liftedAny = true;
+                float throwVol = volume;
+                if (!poking && MathF.Abs(velocity.X) > 1f)
+                {
+                    float plow = volume * plowShare;
+                    throwVol = volume - plow;
+                    float plowX = binCenter + (dir * radius * _random.NextFloat(0.6f, 1.0f)) - segment.Origin;
+                    field.AddSpread(plowX, plow);
+                }
+
+                if (throwVol > 0f)
+                {
+                    PushLiftSample(
+                        binCenter,
+                        crest,
+                        throwVol,
+                        powderFloor,
+                        home,
+                        pileMid,
+                        binCenter - segment.Origin,
+                        field);
+                }
+            }
+
+            if (liftedAny)
+            {
+                // Round the trench walls after a brush pass on this field.
+                field.Relax(passes: 2, dt: 0f);
             }
         }
+    }
+
+    private void PushLiftSample(float x, float y, float volume, float floor, long home, float pileMid, float localX, SnowField field)
+    {
+        if (_liftCount >= MaxLiftSamples)
+        {
+            // Drop the oldest sample's volume back onto its field so mass is not lost.
+            SnowField? oldest = _liftField[_liftRead];
+            float oldestVol = _liftVolume[_liftRead];
+            float oldestLocal = _liftLocalX[_liftRead];
+            oldest?.AddSpread(oldestLocal, oldestVol);
+            _liftRead = (_liftRead + 1) % MaxLiftSamples;
+            _liftCount--;
+        }
+
+        int i = _liftWrite;
+        _liftX[i] = x;
+        _liftY[i] = y;
+        _liftVolume[i] = volume;
+        _liftFloor[i] = floor;
+        _liftHome[i] = home;
+        _liftPileMid[i] = pileMid;
+        _liftLocalX[i] = localX;
+        _liftField[i] = field;
+        _liftWrite = (_liftWrite + 1) % MaxLiftSamples;
+        _liftCount++;
     }
 
     /// <summary>
-    /// Turns accumulated brush debt into volume-carrying powder (and dust). When the pool is full, debt is capped
-    /// and the excess returns to <paramref name="refundField"/> if provided.
+    /// Turns lift samples into chunks, powder and dust along the swept path. Leftover volume stays in the ring
+    /// buffer; when the powder pool is full, excess returns to the source field.
     /// </summary>
-    private void SpawnBrushDebt(Vector2 velocity, float s, float piece, float maxDebt, SnowField? refundField = null, float refundLocalX = 0f)
+    private void SpawnBrushDebt(Vector2 velocity, float s, float piece, float maxDebt, float dt)
     {
-        while (_brushVolumeDebt >= piece && _powderSpawnedThisStep < MaxPowderPerStep && _powder < MaxPowder)
+        while (_liftCount > 0 && _powderSpawnedThisStep < MaxPowderPerStep && _powder < MaxPowder)
         {
-            _brushVolumeDebt -= piece;
-            Vector2 push = BrushLaunchVelocity(velocity, s, _brushDebtX, _brushDebtPileMid);
-            float size = MathF.Max(0.9f, MathF.Sqrt(piece / MathF.PI) * 1.25f);
-            if (!SpawnPowder(
-                    _brushDebtX + _random.NextFloat(-1f, 1f) * _scale,
-                    _brushDebtY,
-                    push,
-                    piece,
-                    life: float.PositiveInfinity,
-                    size,
-                    _brushDebtHome,
-                    _brushDebtFloor,
-                    homeLocked: true))
+            int i = _liftRead;
+            float remaining = _liftVolume[i];
+            if (remaining <= 0f)
             {
-                _brushVolumeDebt += piece;
+                _liftField[i] = null;
+                _liftRead = (_liftRead + 1) % MaxLiftSamples;
+                _liftCount--;
+                continue;
+            }
+
+            // 35 % chunks, 65 % powder by volume.
+            bool chunk = _random.NextFloat() < 0.35f;
+            float emit = MathF.Min(remaining, chunk ? piece * _random.NextFloat(1.2f, 2.2f) : piece);
+            // Stochastic rounding so tiny remainders still emit.
+            if (emit < piece * 0.5f && _random.NextFloat() > emit / piece)
+            {
+                _liftField[i]?.AddSpread(_liftLocalX[i], remaining);
+                _liftVolume[i] = 0f;
+                continue;
+            }
+
+            if (!EmitBrushParticle(velocity, s, emit, _liftX[i], _liftY[i], _liftFloor[i], _liftHome[i], _liftPileMid[i], dt, chunk))
+            {
                 break;
             }
 
-            _powderSpawnedThisStep++;
-
-            int dust = 1 + (_random.NextFloat() < 0.5f ? 1 : 0);
-            for (int d = 0; d < dust && _powder < MaxPowder; d++)
+            remaining -= emit;
+            _liftVolume[i] = remaining;
+            if (remaining <= piece * 0.05f)
             {
-                Vector2 dustV = (push * 0.55f)
-                    + (new Vector2(_random.NextFloat(-40f, 40f), -_random.NextFloat(20f, 80f)) * s);
-                SpawnPowder(
-                    _brushDebtX + _random.NextFloat(-2f, 2f) * s,
-                    _brushDebtY,
-                    dustV,
-                    volume: 0f,
-                    life: _random.NextFloat(0.3f, 0.6f),
-                    size: _random.NextFloat(0.7f, 1.2f) * s,
-                    _brushDebtHome,
-                    floor: 0f,
-                    homeLocked: false);
+                if (remaining > 0f)
+                {
+                    _liftField[i]?.AddSpread(_liftLocalX[i], remaining);
+                }
+
+                _liftField[i] = null;
+                _liftRead = (_liftRead + 1) % MaxLiftSamples;
+                _liftCount--;
             }
         }
 
-        if (_powder >= MaxPowder && _brushVolumeDebt > maxDebt && refundField is not null)
+        float queued = _brushVolumeDebt;
+        for (int n = 0, idx = _liftRead; n < _liftCount; n++, idx = (idx + 1) % MaxLiftSamples)
         {
-            float refund = _brushVolumeDebt - maxDebt;
-            _brushVolumeDebt = maxDebt;
-            if (refund > 0f)
+            queued += _liftVolume[idx];
+        }
+
+        if (_powder >= MaxPowder && queued > maxDebt)
+        {
+            float refund = queued - maxDebt;
+            while (refund > 0f && _liftCount > 0)
             {
-                refundField.Add(refundLocalX, refund);
+                int i = _liftRead;
+                float take = MathF.Min(refund, _liftVolume[i]);
+                _liftField[i]?.AddSpread(_liftLocalX[i], take);
+                _liftVolume[i] -= take;
+                refund -= take;
+                if (_liftVolume[i] <= 0f)
+                {
+                    _liftField[i] = null;
+                    _liftRead = (_liftRead + 1) % MaxLiftSamples;
+                    _liftCount--;
+                }
+            }
+
+            if (refund > 0f && _brushVolumeDebt > 0f)
+            {
+                float take = MathF.Min(refund, _brushVolumeDebt);
+                _brushVolumeDebt -= take;
             }
         }
     }
 
-    private Vector2 BrushLaunchVelocity(Vector2 cursorVelocity, float s, float binCenter, float pileMid)
+    private bool EmitBrushParticle(
+        Vector2 velocity,
+        float s,
+        float volume,
+        float x,
+        float y,
+        float floor,
+        long home,
+        float pileMid,
+        float dt,
+        bool isChunk)
     {
-        Vector2 push = cursorVelocity * 0.7f;
-        float maxSpeed = 900f * s;
-        float pushSpeed = push.Length();
-        if (pushSpeed > maxSpeed)
+        Vector2 push = BrushLaunchVelocity(velocity, s, x, pileMid, isChunk);
+        float size = isChunk
+            ? _random.NextFloat(1.6f, 2.8f) * s
+            : _random.NextFloat(0.7f, 1.3f) * s;
+        float startAge = _random.NextFloat() * dt;
+        if (!SpawnPowder(
+                x + _random.NextFloat(-0.5f, 0.5f) * BinWidth * _scale,
+                y,
+                push,
+                volume,
+                life: float.PositiveInfinity,
+                size,
+                home,
+                floor,
+                homeLocked: true,
+                kind: isChunk ? PowderKindChunk : PowderKindPowder,
+                age: startAge))
         {
-            push *= maxSpeed / pushSpeed;
+            return false;
         }
 
-        push += new Vector2(_random.NextFloat(-25f, 25f), -_random.NextFloat(40f, 120f)) * s;
+        // Pre-integrate by the start age so emission is smooth across frame rates.
+        int p = _powder - 1;
+        _powderX[p] += _powderVx[p] * startAge;
+        _powderY[p] += _powderVy[p] * startAge;
+        _powderSpawnedThisStep++;
 
-        float minSide = BrushMinSideSpeed * s;
+        if (_brushPower > 0.3f && (_powderSpawnedThisStep & 1) == 0 && _powder < MaxPowder)
+        {
+            Vector2 dustV = (push * 0.4f) + (new Vector2(_random.NextFloat(-30f, 30f), -_random.NextFloat(10f, 50f)) * s);
+            SpawnPowder(
+                x + _random.NextFloat(-2f, 2f) * s,
+                y,
+                dustV,
+                volume: 0f,
+                life: _random.NextFloat(0.5f, 1.1f),
+                size: _random.NextFloat(2.5f, 5f) * s,
+                home,
+                floor: 0f,
+                homeLocked: false,
+                kind: PowderKindDust,
+                age: 0f);
+        }
+
+        return true;
+    }
+
+    private Vector2 BrushLaunchVelocity(Vector2 cursorVelocity, float s, float binCenter, float pileMid, bool isChunk = false)
+    {
+        float speed = cursorVelocity.Length();
+        float maxSpeed = 900f * s;
+        Vector2 dir = speed > 1e-3f ? cursorVelocity / speed : new Vector2(binCenter >= pileMid ? 1f : -1f, 0f);
+        float liftAngle = _random.NextFloat(15f, 35f) * (MathF.PI / 180f);
+        float scatter = _random.NextFloat(-20f, 20f) * (MathF.PI / 180f);
+        float angle = MathF.Atan2(dir.Y, dir.X) - liftAngle + scatter;
+        float share = isChunk ? _random.NextFloat(0.35f, 0.65f) : _random.NextFloat(0.5f, 0.9f);
+        float launch = MathF.Min(speed * share, maxSpeed);
+        var push = new Vector2(MathF.Cos(angle) * launch, MathF.Sin(angle) * launch);
+
+        float minSide = BrushMinSideSpeed * s * (isChunk ? 1f : 0.6f);
         if (MathF.Abs(push.X) < minSide)
         {
             float outward = binCenter >= pileMid ? 1f : -1f;
-            if (MathF.Abs(binCenter - pileMid) < 1e-3f)
+            if (MathF.Abs(cursorVelocity.Y) > MathF.Abs(cursorVelocity.X))
             {
-                outward = cursorVelocity.X >= 0f ? 1f : -1f;
+                // Poking: spray to both sides based on bin vs cursor.
+                outward = binCenter >= pileMid ? 1f : -1f;
             }
 
             push.X = outward * minSide;
@@ -1320,13 +2035,41 @@ public sealed class SnowEffect : IEffectSystem
         {
             float volume = _powderVolume[i];
             bool carriesVolume = volume > 0f;
-            float drag = carriesVolume && _powderHomeLocked[i] ? PowderVolumeDrag : PowderDecorationDrag;
-            float gravityShare = carriesVolume && _powderHomeLocked[i] ? 0.6f : 0.25f;
+            byte kind = _powderKind[i];
+            float drag;
+            float gravityShare;
+            if (kind == PowderKindChunk)
+            {
+                drag = 0.9f;
+                gravityShare = 0.85f;
+            }
+            else if (kind == PowderKindDust)
+            {
+                drag = 5f;
+                gravityShare = 0.05f;
+                _powderSize[i] *= 1f + (0.8f * dt);
+            }
+            else if (carriesVolume && _powderHomeLocked[i])
+            {
+                drag = 2.4f;
+                gravityShare = 0.45f;
+            }
+            else
+            {
+                drag = PowderDecorationDrag;
+                gravityShare = 0.25f;
+            }
+
+            _powderAge[i] += dt;
             _powderVy[i] += Gravity * _scale * gravityShare * dt;
             _powderVx[i] += (wind.X - _powderVx[i]) * MathF.Min(1f, drag * dt);
             _powderVy[i] += (wind.Y - _powderVy[i]) * MathF.Min(1f, drag * dt);
+            if (kind is PowderKindPowder or PowderKindDust)
+            {
+                _powderVx[i] += MathF.Sin((_powderAge[i] * 6f) + i) * 18f * _scale * dt;
+            }
 
-            // Decoration always age; volume powder ages only when it has a finite safety lifetime (spindrift).
+            // Decorations always age; volume powder ages only when it has a finite safety lifetime (spindrift).
             if (!carriesVolume || float.IsFinite(_powderLife[i]))
             {
                 _powderLife[i] -= dt;
@@ -1344,7 +2087,11 @@ public sealed class SnowEffect : IEffectSystem
                 {
                     if (FieldFor(segment, context) is { } field)
                     {
-                        field.Add(nextX - segment.Origin, volume);
+                        field.AddSpread(nextX - segment.Origin, volume);
+                        if (kind == PowderKindChunk)
+                        {
+                            SpawnLandingPuff(nextX, nextY, volume);
+                        }
                     }
                     else
                     {
@@ -1358,7 +2105,7 @@ public sealed class SnowEffect : IEffectSystem
 
             if (_powderLife[i] <= 0f)
             {
-                // Decoration fade; spindrift safety net books remaining volume as blown away.
+                // Decorations fade; spindrift safety net books remaining volume as blown away.
                 BlownAwayVolume += volume;
                 RemovePowder(i);
                 continue;
@@ -1446,7 +2193,7 @@ public sealed class SnowEffect : IEffectSystem
                 int index = context.Windows.IndexOf(key.OwnerId);
                 if (index < 0)
                 {
-                    field.Add((bin + 0.5f) * field.BinWidth, volume);
+                    field.AddSpread((bin + 0.5f) * field.BinWidth, volume);
                     continue;
                 }
 
@@ -1459,7 +2206,7 @@ public sealed class SnowEffect : IEffectSystem
             {
                 if (key.OwnerId < 0 || key.OwnerId >= context.Monitors.Count)
                 {
-                    field.Add((bin + 0.5f) * field.BinWidth, volume);
+                    field.AddSpread((bin + 0.5f) * field.BinWidth, volume);
                     continue;
                 }
 
@@ -1482,7 +2229,7 @@ public sealed class SnowEffect : IEffectSystem
                     floor: 0f,
                     homeLocked: false))
             {
-                field.Add((bin + 0.5f) * field.BinWidth, volume);
+                field.AddSpread((bin + 0.5f) * field.BinWidth, volume);
             }
         }
     }
@@ -1498,19 +2245,26 @@ public sealed class SnowEffect : IEffectSystem
 
             // Size is stored in physical pixels (spawn sites already apply CursorScale / PixelScale).
             float radius = _powderSize[i];
+            float fadeIn = Math.Clamp(_powderAge[i] / BrushFadeIn, 0.4f, 1f);
             float lifeFade = _powderVolume[i] > 0f
                 ? 1f
-                : Math.Clamp(_powderLife[i] / 0.4f, 0f, 1f);
-            float alpha = MathF.Min(1f, 0.9f * brightness) * lifeFade;
+                : Math.Clamp(_powderLife[i] / (_powderKind[i] == PowderKindDust ? 0.8f : 0.4f), 0f, 1f);
+            float alpha = MathF.Min(1f, 0.9f * brightness) * lifeFade * fadeIn;
+            if (_powderKind[i] == PowderKindDust)
+            {
+                alpha = MathF.Min(0.2f * brightness * fadeIn * lifeFade, alpha);
+            }
+
             if (alpha <= 0.01f)
             {
                 continue;
             }
 
+            float halfY = _powderKind[i] == PowderKindChunk ? radius * 0.8f : radius;
             frame.Add(new Sprite(
                 new Vector2(_powderX[i], _powderY[i]),
-                new Vector2(radius, radius),
-                0f,
+                new Vector2(radius, halfY),
+                _powderKind[i] == PowderKindChunk ? _powderAge[i] * 0.8f : 0f,
                 SpriteShape.Flake,
                 Sprite.Premultiply(color, alpha))
             { Variant = 0 });
@@ -1521,29 +2275,29 @@ public sealed class SnowEffect : IEffectSystem
     {
         int twinkle = (int)(context.Time * 3);
         float alpha = MathF.Min(1f, 0.95f * brightness);
-        Vector4 snow = Sprite.Premultiply(color, alpha);
-        Vector4 shadow = Sprite.Premultiply(s_shadowColor * color, MathF.Min(1f, 0.28f * brightness));
         foreach (SurfaceSegment segment in context.Surfaces.Segments)
         {
-            if (!segment.IsHorizontal || !_fields.TryGetValue(segment.Key, out SnowField? field))
+            if (!segment.IsHorizontal || !_fields.TryGetValue(segment.Key, out SnowField? field) || field.IsBare)
             {
                 continue;
             }
 
-            ReadOnlySpan<float> heights = field.Heights;
+            field.RefreshDisplay();
+            ReadOnlySpan<float> display = field.DisplayHeights;
             int first = field.BinAt(segment.Start - segment.Origin);
             int last = field.BinAt(segment.End - 1 - segment.Origin);
+            float binWidth = field.BinWidth;
             for (int b = first; b <= last; b++)
             {
-                float height = heights[b];
+                float height = display[b];
                 if (height < 0.05f)
                 {
                     continue;
                 }
 
                 // Clip the bin to the visible part of the surface.
-                float left = MathF.Max(segment.Origin + (b * field.BinWidth), segment.Start);
-                float right = MathF.Min(segment.Origin + ((b + 1) * field.BinWidth), segment.End);
+                float left = MathF.Max(segment.Origin + (b * binWidth), segment.Start);
+                float right = MathF.Min(segment.Origin + ((b + 1) * binWidth), segment.End);
                 if (right <= left)
                 {
                     continue;
@@ -1553,24 +2307,48 @@ public sealed class SnowEffect : IEffectSystem
                 float centerX = (left + right) / 2f;
                 float bottom = segment.Position;
 
-                // Whole pixels solid, the fraction as a half-transparent top row: a soft, smooth top edge.
-                float whole = MathF.Floor(height);
-                float fraction = height - whole;
-                if (whole > 0f)
+                // Smooth trapezoid: left/right heights from neighbouring display bins (snow v3).
+                float hL = b > first ? 0.5f * (display[b - 1] + display[b]) : display[b];
+                float hR = b < last ? 0.5f * (display[b] + display[b + 1]) : display[b];
+                float bodyHeight = MathF.Max(hL, hR);
+                if (bodyHeight < 0.05f)
                 {
-                    frame.Add(new Sprite(new Vector2(centerX, bottom - (whole / 2f)), new Vector2(halfWidth, whole / 2f), 0f, SpriteShape.Rectangle, snow));
+                    continue;
                 }
 
-                if (fraction > 0.05f)
-                {
-                    frame.Add(new Sprite(new Vector2(centerX, bottom - whole - 0.5f), new Vector2(halfWidth, 0.5f), 0f, SpriteShape.Rectangle, snow * fraction));
-                }
+                // Slope lighting: tilt left (uphill to the right) brightens a little; tilt right darkens.
+                float leftH = b > first ? display[b - 1] : display[b];
+                float rightH = b < last ? display[b + 1] : display[b];
+                float slope = (rightH - leftH) / (2f * MathF.Max(binWidth, 1f));
+                float light = 1f + Math.Clamp((-slope * 0.04f) - (MathF.Max(0f, slope) * 0.08f), -0.08f, 0.04f);
+                Vector3 lit = color * light;
+                Vector4 snow = Sprite.Premultiply(lit, alpha);
+                Vector4 shadow = Sprite.Premultiply(s_shadowColor * lit, MathF.Min(1f, 0.28f * brightness));
 
-                // A light blue shade towards the bottom gives the pile some volume.
-                float shade = MathF.Min(whole, MathF.Max(1f, height * 0.3f));
-                if (shade >= 1f)
+                frame.Add(new Sprite(
+                    new Vector2(centerX, bottom - (bodyHeight / 2f)),
+                    new Vector2(halfWidth, bodyHeight / 2f),
+                    0f,
+                    SpriteShape.WaterFilm,
+                    snow)
                 {
-                    frame.Add(new Sprite(new Vector2(centerX, bottom - (shade / 2f)), new Vector2(halfWidth, shade / 2f), 0f, SpriteShape.Rectangle, shadow));
+                    Variant = hL,
+                    Param = hR,
+                });
+
+                float shade = MathF.Max(1f, bodyHeight * 0.3f);
+                if (shade >= 1f && bodyHeight >= 1f)
+                {
+                    frame.Add(new Sprite(
+                        new Vector2(centerX, bottom - (shade / 2f)),
+                        new Vector2(halfWidth, shade / 2f),
+                        0f,
+                        SpriteShape.WaterFilm,
+                        shadow)
+                    {
+                        Variant = shade * (hL / MathF.Max(bodyHeight, 1e-3f)),
+                        Param = shade * (hR / MathF.Max(bodyHeight, 1e-3f)),
+                    });
                 }
 
                 // Glitter: now and then a bin near the top of the pile twinkles.
@@ -1637,5 +2415,5 @@ public sealed class SnowEffect : IEffectSystem
         }
     }
 
-    private readonly record struct Motion(Vector2 Velocity, double Time);
+    private readonly record struct Motion(Vector2 SmoothedVelocity, Vector2 Acceleration, double Time);
 }

@@ -56,7 +56,7 @@ public class SurfaceExtractorTests
 
     [Theory]
     [InlineData(100, 200, true)] // ends exactly on the edge row, covering the row above it: no room to pile anything up
-    [InlineData(100, 199, false)] // ends one row higher: the row above the edge stays free
+    [InlineData(100, 199, true)] // ends one row higher: still inside the seam gap, so the edge is not free
     [InlineData(200, 500, true)] // starts on the edge row
     [InlineData(201, 500, false)] // starts one row below the edge: the edge itself stays visible
     public void TopEdge_HigherWindowNearTheEdgeRow_HidesOnlyWhenTouchingIt(int higherTop, int higherBottom, bool hidden)
@@ -66,6 +66,53 @@ public class SurfaceExtractorTests
         var lower = Window(1, 100, 200, 800, 600);
 
         Segments(Top(1), [s_primary], higher, lower).Should().HaveCount(hidden ? 0 : 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TopEdge_WindowSittingOnIt_IsNotExposed_WhateverTheZOrder(bool sitterIsHigherInZ)
+    {
+        // Two docked windows: the upper one's bottom sits on the lower one's top.
+        var upper = Window(1, 100, 50, 800, 150); // bottom = 200
+        var lower = Window(2, 100, 200, 800, 600);
+
+        TrackedWindow[] order = sitterIsHigherInZ ? [upper, lower] : [lower, upper];
+        Segments(Top(2), [s_primary], order).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TopEdge_WithSmallGapBelowAnotherWindow_IsNotExposed()
+    {
+        // 3 px snap gap: still inside SeamGap (6 px at 100 %).
+        var upper = Window(1, 100, 50, 800, 147); // bottom = 197
+        var lower = Window(2, 100, 200, 800, 600);
+
+        Segments(Top(2), [s_primary], upper, lower).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TopEdge_WithLargeGapBelowAnotherWindow_IsExposed()
+    {
+        // 60 px gap: well outside SeamGap, so the lower top edge stays free.
+        var upper = Window(1, 100, 50, 800, 90); // bottom = 140
+        var lower = Window(2, 100, 200, 800, 600);
+
+        Ranges(Top(2), [s_primary], upper, lower).Should().Equal((100, 900));
+    }
+
+    [Fact]
+    public void TopEdge_SeamGap_ScalesWithMonitorDpi()
+    {
+        // At 200 % DPI, SeamGap is 12 px. A 10 px gap still hides; a 20 px gap does not.
+        MonitorInfo hiDpi = Monitor("1", 0, 0, 1920, 1080, taskbar: 48, dpi: 192);
+        var lower = Window(2, 100, 200, 800, 600);
+
+        var close = Window(1, 100, 50, 800, 140); // bottom = 190, gap = 10
+        Segments(Top(2), [hiDpi], close, lower).Should().BeEmpty();
+
+        var far = Window(3, 100, 50, 800, 130); // bottom = 180, gap = 20
+        Ranges(Top(2), [hiDpi], far, lower).Should().Equal((100, 900));
     }
 
     [Theory]
@@ -416,10 +463,10 @@ public class SurfaceExtractorTests
     private static List<(int Start, int End)> Ranges(List<SurfaceSegment> segments, SurfaceKey key) =>
         [.. segments.Where(segment => segment.Key == key).Select(segment => (segment.Start, segment.End))];
 
-    private static MonitorInfo Monitor(string number, int left, int top, int width, int height, int taskbar)
+    private static MonitorInfo Monitor(string number, int left, int top, int width, int height, int taskbar, int dpi = MonitorInfo.DefaultDpi)
     {
         PixelRect bounds = PixelRect.FromSize(left, top, width, height);
         var workArea = new PixelRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom - taskbar);
-        return new MonitorInfo($@"\\.\DISPLAY{number}", bounds, workArea, MonitorInfo.DefaultDpi, IsPrimary: number == "1");
+        return new MonitorInfo($@"\\.\DISPLAY{number}", bounds, workArea, dpi, IsPrimary: number == "1");
     }
 }

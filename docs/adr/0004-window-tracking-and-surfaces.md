@@ -82,6 +82,14 @@ edge mean 30 → 5 px, median 25 → 0 px, p95 83 → 28 px (one frame of motion
 A top edge without a slot (maximized window, window at the monitor top) still has no surface. Since finding F-05 the
 window is not "open at the top" for near particles either: they are hidden over it (ADR-0006, amendment 2026-11).
 
+## Amendment 2026-11: seam rule for top edges (snow v3)
+
+A top edge is not free where **any** window (any z-order, not only higher ones) has its bottom in
+`[row - SeamGap, row]` and overlaps horizontally. `SeamGap` is 6 device-independent pixels times the
+monitor scale factor (estimate). That removes snow (and rain, leaves, grass) from snap seams between
+docked windows and from edges that look free only because focus reordered the z-stack. The higher-z
+row-cover rule stays as before.
+
 ## Consequences
 
 - A 10 Hz poll costs some CPU even when idle (one `EnumWindows` per 100 ms). Intentional (PLAN.md) and measured on reference hardware in M13.

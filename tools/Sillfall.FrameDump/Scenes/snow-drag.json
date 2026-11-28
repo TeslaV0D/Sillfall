@@ -1,0 +1,28 @@
+{
+  // Slow drag carries snow; hard start and stop make it slide and trickle (snow v3 friction model).
+  "name": "snow-drag",
+  "seed": 34,
+  "monitor": { "width": 640, "height": 400, "taskbar": 30 },
+  "windows": [
+    { "id": 1, "x": 80, "y": 140, "width": 260, "height": 180 }
+  ],
+  "effects": { "snow": 0.0, "snowFill": 18, "snowFrozen": true },
+  "wind": { "x": 0, "gustiness": 0 },
+  "captures": [ 1.9, 3.5, 5.2, 6.5 ],
+  "events": [
+    { "at": 2.0, "window": 1, "x": 85, "y": 140 },
+    { "at": 2.05, "window": 1, "x": 90, "y": 140 },
+    { "at": 2.1, "window": 1, "x": 95, "y": 140 },
+    { "at": 2.15, "window": 1, "x": 100, "y": 140 },
+    { "at": 2.2, "window": 1, "x": 105, "y": 140 },
+    { "at": 2.25, "window": 1, "x": 110, "y": 140 },
+    { "at": 2.3, "window": 1, "x": 115, "y": 140 },
+    { "at": 2.35, "window": 1, "x": 120, "y": 140 },
+    { "at": 2.4, "window": 1, "x": 125, "y": 140 },
+    { "at": 2.45, "window": 1, "x": 130, "y": 140 },
+    { "at": 4.0, "window": 1, "x": 170, "y": 140 },
+    { "at": 4.0167, "window": 1, "x": 230, "y": 140 },
+    { "at": 4.0333, "window": 1, "x": 290, "y": 140 },
+    { "at": 5.5, "window": 1, "x": 290, "y": 140 }
+  ]
+}
