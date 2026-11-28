@@ -246,7 +246,10 @@ public sealed partial class OverlayHost
     private bool OnSnowCaptureMessage(HWND window, uint message, out LRESULT result)
     {
         result = new LRESULT(0);
-        if (!IsSnowCaptureWindow(window) && message != PInvoke.WM_MOUSEMOVE && message != PInvoke.WM_LBUTTONUP && message != PInvoke.WM_CAPTURECHANGED)
+        // Only the snow-mode capture windows. A previous check also matched WM_LBUTTONUP /
+        // WM_CAPTURECHANGED on every window, which stole the visitor hit-window drop and left
+        // the visitor Held (smoke: "Drag into the box collects").
+        if (!IsSnowCaptureWindow(window))
         {
             return false;
         }
@@ -270,7 +273,7 @@ public sealed partial class OverlayHost
 
             case PInvoke.WM_MOUSEMOVE:
                 PointerSnow(now, down: false, right: false);
-                return _snowPlay.IsInteractive;
+                return true;
 
             case PInvoke.WM_LBUTTONUP:
                 _snowPlay.PointerUp(now);
