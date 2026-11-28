@@ -76,6 +76,30 @@ aber nicht ausgeschlossen. Wahrscheinliche Ursachen, in dieser Reihenfolge:
   Effekte rechnen in Desktop-Koordinaten, Sprites werden pro Overlay verschoben. Nur prüfen, wenn Phase 0 einen
   konstanten Versatz zeigt.
 
+### 1.4 Beobachtung aus dem Screenshot des Maintainers (nachgereicht)
+
+Das Bild zeigt ein Fenster („Windows Security“) mit Schnee auf der Oberkante. Das rote X (echter Zeiger) liegt
+**ca. 40 px über der Fensterkante, mitten in der Luft**. Auf der Kante liegt **links vom Zeiger ein dicker, schmaler
+Hügel** (ca. 90 px breit, Mitte ca. 100 bis 170 px links vom X), rechts davon (unter und rechts vom Zeiger) liegt nur
+eine dünne Schicht. In der Luft um den Zeiger sind nur wenige Flocken.
+
+Einordnung (aus dem Bild allein nicht zu beweisen, aber stimmig mit 1.1 bis 1.3):
+- Der Hügel passt zu **B3**: Die Bürste hebt Schnee in der Nähe des Zeigers an, wirft ihn mit der Zeigergeschwindigkeit
+  seitlich und er landet nach ca. 0,5 s als Hügel wieder auf derselben Kante, 100 bis 170 px vom Zeiger entfernt. Das
+  sieht aus, als säße die Reaktion versetzt zum Zeiger. Das ist der „Phantom“-Effekt.
+- Dass die Bürste überhaupt greift, obwohl der Zeiger 40 px **über** der Kante schwebt, passt zu **1.2**: Fenster bis
+  120 px unter dem Zeiger werden mit angefasst, der Bereich ist viel zu groß.
+- Ein **Latenz-Versatz (H1)** lässt sich auf einem Standbild nicht erkennen. Phase 0 muss ihn mit dem Marker und
+  einer schnellen Bewegung messen.
+
+**Der Maintainer testet mit zwei Monitoren.** Damit steigen die Prioritäten von **H3** (Skalierung des Monitors unter
+dem Zeiger, nicht des Primärmonitors) und **H4** (Ursprung der Desktop-Koordinaten, ein Monitor links oder über dem
+Primärmonitor hat negative Koordinaten). Phase 0 muss deshalb **auf beiden Monitoren** geprüft werden, mit
+unterschiedlicher Skalierung wenn möglich, und die Ergebnisse (Primär/Zweitmonitor, Skalierung, Versatz) kommen in
+den PR. Baue dafür in Phase 0 zusätzlich zum Fadenkreuz einen Text-freien Hinweis ein: Der Ring für den Wirkbereich
+wird in **Desktop-Pixeln** gezeichnet. Stimmt der Ring-Radius auf einem Monitor nicht mit dem erwarteten Handmaß
+überein, ist H3 bestätigt.
+
 ---
 
 ## 2. Phase 0 – Sichtbar machen (vor jedem Fix)
