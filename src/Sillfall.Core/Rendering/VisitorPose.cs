@@ -76,6 +76,9 @@ public struct VisitorPose
 
     /// <summary>Held by the user (interactive mode).</summary>
     public bool Held { get; set; }
+
+    /// <summary>Frostl's sack fill 0..1 (ADR-0020). Other visitors stay 0.</summary>
+    public float SackFill { get; set; }
 }
 
 /// <summary>The box visitors are dropped into (interactive mode, PLAN.md, section 6).</summary>
