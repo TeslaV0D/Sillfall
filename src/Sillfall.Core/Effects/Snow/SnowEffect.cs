@@ -934,39 +934,15 @@ public sealed class SnowEffect : IEffectSystem
     {
         for (int i = 0; i < _flakes; i++)
         {
-            float dx = _flakeX[i] - cursor.X;
-            float dy = _flakeY[i] - cursor.Y;
-            if (MathF.Abs(dx) >= radius || MathF.Abs(dy) >= radius)
+            // The cursor lives in the near plane: far flakes barely care.
+            float depth = 0.35f + (0.65f * _flakeZ[i]);
+            if (!TryWake(_flakeX[i] - cursor.X, _flakeY[i] - cursor.Y, radius, power * depth * strength, velocity, speed, dt, out Vector2 target, out float k, out float w, out float side))
             {
                 continue;
             }
 
-            float distSq = (dx * dx) + (dy * dy);
-            if (distSq >= radius * radius || distSq < 1e-6f)
-            {
-                continue;
-            }
-
-            float distance = MathF.Sqrt(distSq);
-            float falloff = 1f - (distance / radius);
-            falloff *= falloff;
-            float z = _flakeZ[i];
-            float depth = 0.35f + (0.65f * z);
-            float w = power * falloff * depth * strength;
-            Vector2 dir = new(dx / distance, dy / distance);
-            Vector2 swirl = new(-dir.Y, dir.X);
-            float side = MathF.Sign(Vector2.Dot(swirl, velocity));
-            if (side == 0f)
-            {
-                side = 1f;
-            }
-
-            Vector2 targetV = (velocity * CursorCoupling)
-                + (swirl * side * speed * CursorSwirl)
-                + (dir * speed * 0.15f);
-            float k = MathF.Min(1f, w * CursorGain * dt);
-            _flakeVx[i] += (targetV.X - _flakeVx[i]) * k;
-            _flakeVyExtra[i] += (targetV.Y - _flakeVyExtra[i]) * k;
+            _flakeVx[i] += (target.X - _flakeVx[i]) * k;
+            _flakeVyExtra[i] += (target.Y - _flakeVyExtra[i]) * k;
             _flakeSpin[i] += MathF.CopySign(3f * w, side);
         }
     }
@@ -975,37 +951,13 @@ public sealed class SnowEffect : IEffectSystem
     {
         for (int i = 0; i < _clumps; i++)
         {
-            float dx = _clumpX[i] - cursor.X;
-            float dy = _clumpY[i] - cursor.Y;
-            if (MathF.Abs(dx) >= radius || MathF.Abs(dy) >= radius)
+            if (!TryWake(_clumpX[i] - cursor.X, _clumpY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, out Vector2 target, out float k, out _, out _))
             {
                 continue;
             }
 
-            float distSq = (dx * dx) + (dy * dy);
-            if (distSq >= radius * radius || distSq < 1e-6f)
-            {
-                continue;
-            }
-
-            float distance = MathF.Sqrt(distSq);
-            float falloff = 1f - (distance / radius);
-            falloff *= falloff;
-            float w = power * falloff * strength;
-            Vector2 dir = new(dx / distance, dy / distance);
-            Vector2 swirl = new(-dir.Y, dir.X);
-            float side = MathF.Sign(Vector2.Dot(swirl, velocity));
-            if (side == 0f)
-            {
-                side = 1f;
-            }
-
-            Vector2 targetV = (velocity * CursorCoupling)
-                + (swirl * side * speed * CursorSwirl)
-                + (dir * speed * 0.15f);
-            float k = MathF.Min(1f, w * CursorGain * dt);
-            _clumpVx[i] += (targetV.X - _clumpVx[i]) * k;
-            _clumpVy[i] += (targetV.Y - _clumpVy[i]) * k;
+            _clumpVx[i] += (target.X - _clumpVx[i]) * k;
+            _clumpVy[i] += (target.Y - _clumpVy[i]) * k;
         }
     }
 
@@ -1013,38 +965,67 @@ public sealed class SnowEffect : IEffectSystem
     {
         for (int i = 0; i < _powder; i++)
         {
-            float dx = _powderX[i] - cursor.X;
-            float dy = _powderY[i] - cursor.Y;
-            if (MathF.Abs(dx) >= radius || MathF.Abs(dy) >= radius)
+            if (!TryWake(_powderX[i] - cursor.X, _powderY[i] - cursor.Y, radius, power * strength, velocity, speed, dt, out Vector2 target, out float k, out _, out _))
             {
                 continue;
             }
 
-            float distSq = (dx * dx) + (dy * dy);
-            if (distSq >= radius * radius || distSq < 1e-6f)
-            {
-                continue;
-            }
-
-            float distance = MathF.Sqrt(distSq);
-            float falloff = 1f - (distance / radius);
-            falloff *= falloff;
-            float w = power * falloff * strength;
-            Vector2 dir = new(dx / distance, dy / distance);
-            Vector2 swirl = new(-dir.Y, dir.X);
-            float side = MathF.Sign(Vector2.Dot(swirl, velocity));
-            if (side == 0f)
-            {
-                side = 1f;
-            }
-
-            Vector2 targetV = (velocity * CursorCoupling)
-                + (swirl * side * speed * CursorSwirl)
-                + (dir * speed * 0.15f);
-            float k = MathF.Min(1f, w * CursorGain * dt);
-            _powderVx[i] += (targetV.X - _powderVx[i]) * k;
-            _powderVy[i] += (targetV.Y - _powderVy[i]) * k;
+            _powderVx[i] += (target.X - _powderVx[i]) * k;
+            _powderVy[i] += (target.Y - _powderVy[i]) * k;
         }
+    }
+
+    /// <summary>
+    /// The cursor wake on one particle at offset (<paramref name="dx"/>, <paramref name="dy"/>) from the cursor: the
+    /// velocity it relaxes towards (a share of the cursor velocity plus a vortex and a little outward push) and how
+    /// fast it does (<paramref name="k"/>, 0 to 1 for this step). False when the particle is out of reach, so the
+    /// bounding-box test keeps the square root away from almost every particle.
+    /// </summary>
+    /// <param name="dx">Horizontal offset from the cursor in pixels.</param>
+    /// <param name="dy">Vertical offset from the cursor in pixels.</param>
+    /// <param name="radius">Reach of the cursor in pixels.</param>
+    /// <param name="weight">Power of the cursor times everything that weakens it for this particle (depth, kind).</param>
+    /// <param name="velocity">Cursor velocity in pixels per second.</param>
+    /// <param name="speed">Length of <paramref name="velocity"/>.</param>
+    /// <param name="dt">Step length in seconds.</param>
+    /// <param name="target">Velocity the particle relaxes towards, in pixels per second.</param>
+    /// <param name="k">Share of the way to <paramref name="target"/> to go in this step, 0 to 1.</param>
+    /// <param name="w">Weight after the falloff with distance.</param>
+    /// <param name="side">Which way the vortex turns, -1 or 1.</param>
+    private static bool TryWake(float dx, float dy, float radius, float weight, Vector2 velocity, float speed, float dt, out Vector2 target, out float k, out float w, out float side)
+    {
+        target = default;
+        k = 0f;
+        w = 0f;
+        side = 1f;
+        if (MathF.Abs(dx) >= radius || MathF.Abs(dy) >= radius)
+        {
+            return false;
+        }
+
+        float distSq = (dx * dx) + (dy * dy);
+        if (distSq >= radius * radius || distSq < 1e-6f)
+        {
+            return false;
+        }
+
+        float distance = MathF.Sqrt(distSq);
+        float falloff = 1f - (distance / radius);
+        falloff *= falloff;
+        w = weight * falloff;
+        Vector2 dir = new(dx / distance, dy / distance);
+        Vector2 swirl = new(-dir.Y, dir.X);
+        side = MathF.Sign(Vector2.Dot(swirl, velocity));
+        if (side == 0f)
+        {
+            side = 1f;
+        }
+
+        target = (velocity * CursorCoupling)
+            + (swirl * side * speed * CursorSwirl)
+            + (dir * speed * 0.15f);
+        k = MathF.Min(1f, w * CursorGain * dt);
+        return true;
     }
 
     private void BrushPiles(float dt, SimulationContext context, float power)
@@ -1177,9 +1158,17 @@ public sealed class SnowEffect : IEffectSystem
             {
                 SurfaceSegment segment = context.Surfaces.Segments[hit.Segment];
                 float volume = _powderVolume[i];
-                if (volume > 0f && FieldFor(segment, context) is { } field)
+                if (volume > 0f)
                 {
-                    field.Add(nextX - segment.Origin, volume);
+                    if (FieldFor(segment, context) is { } field)
+                    {
+                        field.Add(nextX - segment.Origin, volume);
+                    }
+                    else
+                    {
+                        // No field to take it (the surface just went away): it counts as blown away, not as lost.
+                        BlownAwayVolume += volume;
+                    }
                 }
 
                 RemovePowder(i);
